@@ -1,4 +1,5 @@
 import { defineConfig } from 'vite'
+import process from 'node:process'
 import { fileURLToPath } from 'node:url'
 import react from '@vitejs/plugin-react'
 import { VitePWA } from 'vite-plugin-pwa'
@@ -8,6 +9,12 @@ export default defineConfig({
   // Consume shared TypeScript directly in Vite; Express uses its compiled CommonJS build.
   resolve: { alias: { '@dialed/shared': fileURLToPath(new URL('../shared/src/index.ts', import.meta.url)) } },
   build: { rollupOptions: { output: { manualChunks: { supabase: ['@supabase/supabase-js'] } } } },
+  // Dev only: serve the API on the UI's own origin so a remote preview (set VITE_API_URL= empty) can reach it.
+  server: {
+    proxy: Object.fromEntries(['/api', '/health'].map((path) => [path, process.env.DEV_API_PROXY_TARGET ?? 'http://localhost:3000'])),
+    // Remote previews arrive under another hostname; opt in with DEV_ALLOW_ANY_HOST=1.
+    allowedHosts: process.env.DEV_ALLOW_ANY_HOST === '1' ? true : undefined,
+  },
   test: { environment: 'node', include: ['test/**/*.test.{js,jsx}', 'src/**/*.test.{js,jsx}'] },
   plugins: [
     react(),
