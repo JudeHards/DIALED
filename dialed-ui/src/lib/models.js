@@ -2,17 +2,22 @@ import { defaultPrescription, workoutSchema } from '@dialed/shared';
 export const emptySet = () => ({ id: crypto.randomUUID(), weight: null, reps: null, rir: null, completed: false, warmup: false });
 export const hasSetValues = set => Number.isFinite(set.weight) && set.weight >= 0 && set.weight <= 2000 && Number.isInteger(set.reps) && set.reps >= 1 && set.reps <= 1000;
 export const isSetComplete = set => set.completed === true && hasSetValues(set);
-// Anything typed into a set is the user's data and is never discarded automatically.
+// Anything typed into a set is the user's data and is never discarded while it is fresh.
 export const hasEnteredSets = workout => workout.exercises.some(exercise => exercise.sets.some(set => [set.weight, set.reps, set.rir].some(value => value != null)));
+// A set counts as logged once it has weight and reps and was marked complete.
+export const hasLoggedSets = workout => workout.exercises.some(exercise => exercise.sets.some(isSetComplete));
 export const isUntouched = row => !hasEnteredSets(row.workout) && ['synced', 'pending'].includes(row.state);
 const abandonedAfterMs = 6 * 60 * 60 * 1000;
-// Only one session is resumed: the newest with entered sets, else a recently started empty one.
-// Other untouched sessions are abandoned; resuming them would carry a stale start time.
+// Only one session is resumed: the newest with logged sets, else a recently started one.
+// Sessions with nothing logged are abandoned once superseded (if untouched) or left for six
+// hours (if only weights or suggestions were filled in). Logged sets are never auto-discarded.
 export function inProgress(rows, now = Date.now()) {
   const sessions = rows.filter(row => row.workout.status === 'in_progress').sort((a, b) => b.workout.startedAt.localeCompare(a.workout.startedAt));
-  const recent = sessions[0] && now - Date.parse(sessions[0].workout.startedAt) < abandonedAfterMs ? sessions[0] : null;
-  const current = sessions.find(row => hasEnteredSets(row.workout)) ?? recent;
-  const abandoned = sessions.filter(row => row !== current && isUntouched(row));
+  const stale = row => now - Date.parse(row.workout.startedAt) >= abandonedAfterMs;
+  const recent = sessions[0] && !stale(sessions[0]) ? sessions[0] : null;
+  const current = sessions.find(row => hasLoggedSets(row.workout)) ?? recent;
+  const disposable = row => ['synced', 'pending'].includes(row.state) && !hasLoggedSets(row.workout) && (isUntouched(row) || stale(row));
+  const abandoned = sessions.filter(row => row !== current && disposable(row));
   return { current, sessions: sessions.filter(row => !abandoned.includes(row)), abandoned };
 }
 

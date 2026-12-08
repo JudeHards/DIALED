@@ -699,6 +699,24 @@ small,.small-text {
   color: inherit;
 }
 
+.update-prompt {
+  position: fixed;
+  z-index: 30;
+  top: calc(10px + env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  width: calc(100% - 24px);
+  max-width: 440px;
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  background: #142128f5;
+  backdrop-filter: blur(18px);
+}
+
 .empty {
   padding: 42px 22px;
   border: 1px dashed #344a55;

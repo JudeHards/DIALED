@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { exercises } from '@dialed/shared';
-import { legacyRecords, newWorkout, recoverLegacy, routineExercise, sessionExercise, previousWorkout, previousSets, isSetComplete, hasEnteredSets, inProgress } from '../src/lib/models';
+import { legacyRecords, newWorkout, recoverLegacy, routineExercise, sessionExercise, previousWorkout, previousSets, isSetComplete, hasEnteredSets, hasLoggedSets, inProgress } from '../src/lib/models';
 
 describe('routine and session models', () => {
   it('starts independent sessions without modifying a reusable routine or catalogue', () => {
@@ -101,9 +101,10 @@ describe('matching the last completed workout', () => {
 
 describe('one session in progress', () => {
   const now = Date.parse('2026-10-28T12:00:00.000Z');
-  const session = (hoursAgo, { entered = false, state = 'synced', status = 'in_progress' } = {}) => {
+  const session = (hoursAgo, { entered = false, typed = false, state = 'synced', status = 'in_progress' } = {}) => {
     const workout = { ...newWorkout(null, exercises), status, startedAt: new Date(now - hoursAgo * 3600000).toISOString(), exercises: [sessionExercise(exercises[0])] };
-    if (entered) workout.exercises[0].sets[1].rir = 0;
+    if (entered) Object.assign(workout.exercises[0].sets[1], { weight: 60, reps: 8, completed: true });
+    if (typed) workout.exercises[0].sets[0].weight = 60;
     return { id: workout.id, state, workout };
   };
   it('treats any typed value, including zero, as entered data', () => {
@@ -113,7 +114,13 @@ describe('one session in progress', () => {
     expect(hasEnteredSets(workout)).toBe(true);
     expect(hasEnteredSets({ exercises: [] })).toBe(false);
   });
-  it('resumes the newest session with entered sets and abandons only untouched extras', () => {
+  it('counts only completed sets with weight and reps as logged', () => {
+    const { workout } = session(0, { typed: true });
+    expect(hasLoggedSets(workout)).toBe(false);
+    Object.assign(workout.exercises[0].sets[0], { reps: 8, completed: true });
+    expect(hasLoggedSets(workout)).toBe(true);
+  });
+  it('resumes the newest session with logged sets and abandons only untouched extras', () => {
     const older = session(30, { entered: true }); const newer = session(2); const oldest = session(50, { state: 'pending' });
     const review = session(40, { state: 'conflict' }); const finished = session(1, { entered: true, status: 'completed' });
     const result = inProgress([oldest, newer, finished, review, older], now);
@@ -126,5 +133,14 @@ describe('one session in progress', () => {
     expect(inProgress([stale, fresh], now)).toEqual({ current: fresh, sessions: [fresh], abandoned: [stale] });
     expect(inProgress([stale], now)).toEqual({ current: null, sessions: [], abandoned: [stale] });
     expect(inProgress([], now).current).toBeNull();
+  });
+  it('abandons sessions with only typed weights once left for six hours, but never logged sets', () => {
+    const typedStale = session(8, { typed: true }); const typedFresh = session(1, { typed: true });
+    const logged = session(48, { entered: true }); const review = session(9, { typed: true, state: 'conflict' });
+    const result = inProgress([typedStale, typedFresh, logged, review], now);
+    expect(result.current).toBe(logged);
+    expect(result.abandoned).toEqual([typedStale]);
+    expect(result.sessions).toEqual([typedFresh, review, logged]);
+    expect(inProgress([typedStale], now)).toEqual({ current: null, sessions: [], abandoned: [typedStale] });
   });
 });

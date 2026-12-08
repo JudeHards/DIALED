@@ -32,15 +32,16 @@ describe('overview working set totals', () => {
 });
 
 describe('continuing a workout', () => {
-  const session = (name, hoursAgo, weight) => ({ id: name, state: 'synced', workout: { id: name, name, status: 'in_progress', startedAt: new Date(Date.now() - hoursAgo * 3600000).toISOString(), completedAt: null,
-    exercises: [{ snapshot: exercises[0], sets: [{ weight, reps: null, rir: null, completed: false, warmup: false }] }] } });
+  const session = (name, hoursAgo, weight, reps = null) => ({ id: name, state: 'synced', workout: { id: name, name, status: 'in_progress', startedAt: new Date(Date.now() - hoursAgo * 3600000).toISOString(), completedAt: null,
+    exercises: [{ snapshot: exercises[0], sets: [{ weight, reps, rir: null, completed: reps !== null, warmup: false }] }] } });
   it('offers only the current session and hides abandoned empty ones', () => {
-    mocks.training = { timezone: 'Europe/Dublin', routines: [], rows: [session('Empty start', 1, null), session('Leg day', 20, 60), session('Old junk', 30, null)] };
+    mocks.training = { timezone: 'Europe/Dublin', routines: [], rows: [session('Empty start', 1, null), session('Leg day', 20, 60, 8), session('Old junk', 30, null), session('Weights only', 26, 80)] };
     render(<Welcome/>);
     expect(screen.getByText(/Continue workout/).closest('a').getAttribute('href')).toBe('/start-workout/Leg day');
     expect(screen.getByText('Leg day')).toBeTruthy();
     expect(screen.queryByText('Empty start')).toBeNull();
     expect(screen.queryByText('Old junk')).toBeNull();
+    expect(screen.queryByText('Weights only')).toBeNull();
   });
   it('starts a new workout when nothing is in progress', () => {
     mocks.training = { timezone: 'Europe/Dublin', routines: [], rows: [session('Old junk', 30, null)] };
