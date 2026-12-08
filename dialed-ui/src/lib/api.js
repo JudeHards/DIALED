@@ -94,5 +94,8 @@ export function apiFor(userId) {
     recommendation: (id, exerciseId) => get(`/workouts/${id}/exercises/${exerciseId}/recommendation`),
     explain: (id, exerciseId) => write(`/workouts/${id}/exercises/${exerciseId}/explanation`, {}, 'POST'),
     weeklySummary: () => get('/summary/weekly'),
+    restAlertConfig: () => get('/rest-alerts/config'),
+    scheduleRestAlert: (id, alert) => write(`/rest-alerts/${id}`, alert),
+    cancelRestAlert: id => request(userId, `/rest-alerts/${id}`, { method: 'DELETE' }),
   };
 }

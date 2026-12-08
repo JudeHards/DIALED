@@ -4,11 +4,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, act } from '@testing-library/react';
 import { exercises } from '@dialed/shared';
 
-const mocks = vi.hoisted(() => ({ params: {}, navigate: vi.fn(), training: {}, draft: vi.fn(), drafts: vi.fn(), discardDraft: vi.fn(), saveDraft: vi.fn(), syncDrafts: vi.fn(), adoptCloudVersion: vi.fn() }));
+const mocks = vi.hoisted(() => ({ startRest: vi.fn(), params: {}, navigate: vi.fn(), training: {}, draft: vi.fn(), drafts: vi.fn(), discardDraft: vi.fn(), saveDraft: vi.fn(), syncDrafts: vi.fn(), adoptCloudVersion: vi.fn() }));
 vi.mock('react-router-dom', () => ({ useParams: () => mocks.params, useNavigate: () => mocks.navigate, Link: ({ children, to }) => <a href={to}>{children}</a> }));
 vi.mock('../lib/Training', () => ({ useTraining: () => mocks.training }));
 vi.mock('../lib/offline', () => ({ draft: mocks.draft, drafts: mocks.drafts, discardDraft: mocks.discardDraft, saveDraft: mocks.saveDraft, syncDrafts: mocks.syncDrafts, adoptCloudVersion: mocks.adoptCloudVersion, separateCopy: value => value }));
 vi.mock('../components/Recommendation', () => ({ default: ({ onApply }) => <button onClick={() => onApply(45)}>Apply test load</button> }));
+vi.mock('../lib/RestTimer', () => ({ useRestTimer: () => ({ prefs: { autoStart: true }, start: mocks.startRest }) }));
 import StartWorkout from './StartWorkout';
 
 const id = '11111111-1111-4111-8111-111111111111';
@@ -140,8 +141,13 @@ describe('repeating previous working sets', () => {
     expect(mocks.saveDraft).not.toHaveBeenCalled();
     fireEvent.focus(reps);
     expect(screen.getByRole('progressbar').getAttribute('aria-valuenow')).toBe('0');
+    expect(mocks.startRest).not.toHaveBeenCalled();
     fireEvent.blur(reps);
     await waitFor(() => expect(mocks.saveDraft).toHaveBeenCalledTimes(1));
+    // Logging a set starts rest for that exercise in this workout.
+    expect(mocks.startRest).toHaveBeenCalledOnce();
+    expect(mocks.startRest.mock.calls[0][0]).toMatchObject({ exerciseId: exercises[0].id, workoutId: id });
+    expect(mocks.startRest.mock.calls[0][1]).toEqual({ warmup: false });
     expect(screen.getByRole('progressbar').getAttribute('aria-valuenow')).toBe('1');
     const savedDraft = structuredClone(mocks.saveDraft.mock.calls[0][1]);
     view.unmount();

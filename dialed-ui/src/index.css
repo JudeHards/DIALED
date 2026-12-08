@@ -1869,3 +1869,163 @@ section.panel.exercise-card .recommendation .recommendation-disclosure {
   flex-wrap: wrap;
   margin-bottom: 10px;
 }
+
+/* Rest timer: docked above the bottom navigation so it stays in thumb reach. */
+.check-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+}
+
+.check-row input {
+  width: 22px;
+  height: 22px;
+  accent-color: #c5f36b;
+}
+
+.rest-timer {
+  position: fixed;
+  z-index: 21;
+  left: 50%;
+  bottom: calc(84px + env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  width: min(440px, calc(100% - 24px));
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 10px 10px 12px;
+  background: #142128f2;
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid #3d5560;
+  border-radius: 15px;
+  box-shadow: 0 8px 30px #0008;
+  animation: rest-in .22s ease-out;
+}
+
+.rest-timer.rest-done {
+  border-color: #c5f36b;
+  background: #1d2a18f2;
+}
+
+.rest-ring {
+  width: 48px;
+  height: 48px;
+  transform: rotate(-90deg);
+}
+
+.rest-ring circle {
+  fill: none;
+  stroke-width: 4;
+}
+
+.rest-ring-track {
+  stroke: #2b3f48;
+}
+
+.rest-ring-fill {
+  stroke: #c5f36b;
+  stroke-linecap: round;
+  transition: stroke-dashoffset .25s linear;
+}
+
+.rest-copy {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.15;
+}
+
+.rest-label {
+  font-size: .6875rem;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+  color: #8ba0aa;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rest-clock {
+  font-size: 1.6rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: #eef5f0;
+}
+
+.rest-done .rest-ring-track {
+  stroke: #c5f36b;
+}
+
+.rest-done .rest-clock {
+  color: #c5f36b;
+}
+
+.rest-link {
+  font-size: .75rem;
+  color: #c5f36b;
+  margin-top: 2px;
+}
+
+.rest-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.rest-button {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 10px;
+  border-radius: 10px;
+  border: 1px solid #34454e;
+  background: #1a272e;
+  color: #e1e9ed;
+  font-size: .8125rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.rest-button.primary {
+  background: #c5f36b;
+  border-color: #c5f36b;
+  color: #172413;
+}
+
+.app-shell.has-rest-timer .main-content {
+  padding-bottom: calc(200px + env(safe-area-inset-bottom));
+}
+
+.app-shell.keyboard-open .rest-timer {
+  visibility: hidden;
+  pointer-events: none;
+}
+
+@keyframes rest-in {
+  from { opacity: 0; transform: translate(-50%, 12px); }
+  to { opacity: 1; transform: translate(-50%, 0); }
+}
+
+@media (max-width: 380px) {
+  .rest-timer {
+    gap: 8px;
+    grid-template-columns: 40px minmax(0, 1fr) auto;
+  }
+  .rest-ring {
+    width: 40px;
+    height: 40px;
+  }
+  .rest-button {
+    padding: 0 8px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rest-timer {
+    animation: none;
+  }
+  .rest-ring-fill {
+    transition: none;
+  }
+}

@@ -14,6 +14,7 @@ An installable workout log: React/Vite frontend, Express/TypeScript API, shared 
 - Durable, account-owned database records with row-level security. Atomic saves use stable mutation IDs and optimistic versions; completing a workout updates the same session.
 - Account-scoped IndexedDB drafts, cached data, reconnect/startup retries, and conflict recovery. Legacy local-storage records remain untouched and require reviewed import in Settings.
 - An expanded exercise catalogue, including Step Ups, with snapshots of primary/secondary muscles and specific heads or regions. Weekly summaries track muscle groups, specific parts, and exercise biases from completed working sets in completed sessions, Monday–Sunday in the saved timezone. Biases describe an exercise's intended emphasis; set counts do not measure activation or guarantee isolation of a head.
+- A rest timer that starts when a set is logged. It stores the end time rather than counting down, so it stays correct after iOS suspends the app or the page reloads. It keeps the screen awake with the Screen Wake Lock API, chimes at the end, and can send a lock-screen alert through Web Push (on iPhone, only from the Home Screen app on iOS 16.4+). Rest defaults to 2:30 for compound lifts and 1:30 for isolation; −15/+15 adjustments are remembered per exercise.
 - Deterministic next-session load recommendations with explicit Apply. Two comparable sessions are required for progression; mixed weights and bodyweight do not receive automatic adjustments. Optional OpenAI explanations cannot change numeric decisions and fail back to the rule explanation.
 
 ## Local setup
@@ -48,6 +49,10 @@ npm run dev:ui
 Open http://localhost:5173. The API defaults to port 3000. `APP_ORIGINS` controls allowed frontend origins. Restart Vite after changing its environment. Create an account and follow the verification email, or use a dedicated test account in your development Supabase project.
 
 For optional AI explanations, set both `OPENAI_API_KEY` and `OPENAI_MODEL` on the API server. Select a model supporting Responses Structured Outputs. No OpenAI credentials are needed for logging or rule-based recommendations. Only relevant performance and the calculated decision are sent; no account identity or free-text notes are sent.
+
+### Rest-timer alerts (optional)
+
+Lock-screen alerts need VAPID keys on the API server. Generate them once with `npx web-push generate-vapid-keys`, then set `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` and `VAPID_SUBJECT` (a `mailto:` address or your site URL). Without them the timer, wake lock and chime still work and Settings explains that alerts are unavailable. The server keeps each account's next alert in memory and sends one push when rest ends, only to Apple, Google, Mozilla or Microsoft push services. A restart drops pending alerts; running more than one API instance would need a shared scheduler.
 
 ## Verification
 

@@ -13,7 +13,7 @@ export default defineConfig({
     react(),
     VitePWA({
       registerType: 'prompt',
-      workbox: { navigateFallbackDenylist: [/^\/api(?:\/|$)/, /^\/health(?:\/|$)/] },
+      workbox: { importScripts: ['push-sw.js'], navigateFallbackDenylist: [/^\/api(?:\/|$)/, /^\/health(?:\/|$)/] },
       includeAssets: ['icon-192.svg', 'icon-512.svg', 'apple-touch-icon.png'],
       manifest: {
         name: 'Dialed - Workout Tracker',

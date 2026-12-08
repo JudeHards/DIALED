@@ -7,6 +7,7 @@ import { emptySet, hasEnteredSets, inProgress, isSetComplete, newWorkout, sessio
 import ExercisePicker, { MuscleLabels } from '../components/ExercisePicker';
 import SetEditor, { PrescriptionEditor } from '../components/SetEditor';
 import Recommendation from '../components/Recommendation';
+import { useRestTimer } from '../lib/RestTimer';
 
 export default function StartWorkout() {
   const { id } = useParams();
@@ -25,6 +26,7 @@ export default function StartWorkout() {
   const editRevision = useRef(0);
   const storageFailed = useRef(false);
   const row = rows.find(r => r.id === id);
+  const rest = useRestTimer();
 
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   useEffect(() => {
@@ -176,7 +178,8 @@ export default function StartWorkout() {
         <p className="muted small-text" id={`rir-help-${exercise.id}`}>RIR is optional: how many more reps you could have done.</p>
         <p className="muted small-text set-entry-help">{priorSets.some(Boolean) ? 'Faint values are from last time. ' : ''}Enter and leave the reps field to log a set.</p>
         <div className="set-heading" aria-hidden="true"><span>SET</span><span>KG</span><span>REPS</span><span>RIR</span></div>
-        {exercise.sets.map((set, setIndex) => <SetEditor key={set.id} set={set} index={setIndex} previous={priorSets[setIndex]} rirHelpId={`rir-help-${exercise.id}`} onChange={updated => changeExercise(exercise.id, value => ({ ...value, sets: value.sets.map(item => item.id === set.id ? updated : item) }))} onRemove={() => changeExercise(exercise.id, value => ({ ...value, sets: value.sets.filter(item => item.id !== set.id) }))}/>)}
+        {exercise.sets.map((set, setIndex) => <SetEditor key={set.id} set={set} index={setIndex} previous={priorSets[setIndex]} rirHelpId={`rir-help-${exercise.id}`} onChange={updated => { changeExercise(exercise.id, value => ({ ...value, sets: value.sets.map(item => item.id === set.id ? updated : item) })); if (rest.prefs.autoStart && !isSetComplete(set) && isSetComplete(updated)) rest.start({ ...exercise, workoutId: workout.id }, { warmup: updated.warmup }); }} onRemove={() => changeExercise(exercise.id, value => ({ ...value, sets: value.sets.filter(item => item.id !== set.id) }))}/>)}
+        {!rest.prefs.autoStart && <button type="button" className="text-button" onClick={() => rest.start({ ...exercise, workoutId: workout.id })}>Start rest timer</button>}
         <button className="button dashed wide" disabled={exercise.sets.length >= 50} onClick={() => changeExercise(exercise.id, value => ({ ...value, sets: [...value.sets, emptySet()] }))}>+ Add set</button>
       </section>; })}</div>
       {!workout.exercises.length && <div className="empty"><span className="empty-symbol" aria-hidden="true">＋</span><h2>A fresh start</h2><p>Add your first exercise, or start from a saved routine.</p><Link className="text-button" to="/routines">Browse your routines →</Link></div>}
