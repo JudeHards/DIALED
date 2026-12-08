@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { TransitionLink as Link } from '../components/TransitionLink';
+import { useTransitionNavigate as useNavigate } from '../lib/transitions';
 import { routineSchema } from '@dialed/shared';
 import { useTraining } from '../lib/Training';
 import { cached, discardDraft, saveDraft, syncDrafts } from '../lib/offline';

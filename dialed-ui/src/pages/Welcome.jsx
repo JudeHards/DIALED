@@ -1,4 +1,4 @@
-import { Link } from 'react-router-dom';
+import { TransitionLink as Link } from '../components/TransitionLink';
 import { weeklySummary } from '@dialed/shared';
 import { useTraining } from '../lib/Training';
 import WeeklyMuscles from '../components/WeeklyMuscles';

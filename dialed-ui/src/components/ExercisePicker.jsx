@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { muscles, muscleParts, musclePartDetails, exerciseMuscleGroups } from '@dialed/shared';
+import { animateOut, sheetDrag } from '../lib/sheet';
 
 export function MuscleLabels({ exercise }) {
   const targets = (exercise.muscleTargets ?? []).filter(target => musclePartDetails[target.part]);
@@ -38,6 +39,19 @@ export default function ExercisePicker({ catalog, onAdd, onClose, limit = 50 }) 
   const [part, setPart] = useState('all');
   const [search, setSearch] = useState('');
   const [selected, setSelected] = useState([]);
+  const closing = useRef(false);
+  // Every way out (Close, Escape, backdrop tap, drag, Add) animates first, then unmounts.
+  function dismiss(from = 0, before) {
+    if (closing.current) return;
+    closing.current = true;
+    before?.();
+    void animateOut(dialog.current, from).then(onClose);
+  }
+  const dismissRef = useRef(dismiss);
+  dismissRef.current = dismiss;
+  // Created once; reads the latest dismiss through the ref.
+  const drag = useRef(null);
+  drag.current ??= sheetDrag(() => dialog.current, from => dismissRef.current(from));
   useEffect(() => {
     const element = dialog.current;
     const viewport = window.visualViewport;
@@ -53,6 +67,8 @@ export default function ExercisePicker({ catalog, onAdd, onClose, limit = 50 }) 
       fullHeight = Math.max(fullHeight, window.innerHeight);
       element.style.setProperty('--picker-viewport-height', `${viewport.height}px`);
       element.style.setProperty('--picker-viewport-top', `${viewport.offsetTop}px`);
+      // Gap between the visible bottom edge and the layout viewport: the keyboard, on iOS.
+      element.style.setProperty('--picker-viewport-bottom', `${Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop)}px`);
       const keyboardOpen = (viewport.scale ?? 1) === 1 && fullHeight - viewport.height > 150;
       element.classList.toggle('picker-keyboard-open', keyboardOpen);
     }
@@ -81,8 +97,17 @@ export default function ExercisePicker({ catalog, onAdd, onClose, limit = 50 }) 
   });
   const hasFilters = search.trim() !== '' || muscle !== 'all' || part !== 'all';
   function clearFilters() { setSearch(''); setMuscle('all'); setPart('all'); }
-  return <dialog ref={dialog} onCancel={onClose} className="picker-dialog" aria-labelledby="picker-title">
-    <div className="row between picker-header"><div><div className="eyebrow">EXERCISE LIBRARY</div><h2 ref={heading} tabIndex={-1} id="picker-title">Add exercises</h2></div><button type="button" className="text-button" onClick={onClose}>Close</button></div>
+  function onBackdropClick(event) {
+    // Clicks on ::backdrop target the dialog itself, outside its box.
+    if (event.target !== dialog.current) return;
+    const box = dialog.current.getBoundingClientRect();
+    const inside = event.clientX >= box.left && event.clientX <= box.right && event.clientY >= box.top && event.clientY <= box.bottom;
+    if (!inside && box.width > 0) dismiss();
+  }
+  return <dialog ref={dialog} onCancel={event => { event.preventDefault(); dismiss(); }} onClick={onBackdropClick} className="picker-dialog" aria-labelledby="picker-title">
+    <div className="sheet-grabber" {...drag.current}><span aria-hidden="true" className="sheet-handle"/>
+    <div className="row between picker-header"><div><div className="eyebrow">EXERCISE LIBRARY</div><h2 ref={heading} tabIndex={-1} id="picker-title">Add exercises</h2></div><button type="button" className="text-button" onClick={() => dismiss()}>Close</button></div>
+    </div>
     <div className="picker-body">
     <div className="picker-controls">
       <div className="picker-search">
@@ -101,6 +126,6 @@ export default function ExercisePicker({ catalog, onAdd, onClose, limit = 50 }) 
       <div className="exercise-option-content"><label id={`pick-name-${exercise.id}`} htmlFor={`pick-${exercise.id}`}><strong>{exercise.name}</strong></label><MuscleLabels exercise={exercise}/><small className="muted equipment-label">{exercise.equipment}</small></div>
     </div>) : <div className="picker-empty"><p>{hasFilters ? 'No exercises match your search or filters.' : 'No exercises available yet.'}</p>{hasFilters && <button type="button" className="text-button" onClick={clearFilters}>Clear filters</button>}</div>}</div>
     </div>
-    <div className="picker-footer"><button type="button" className="button primary wide" disabled={!selected.length} onClick={() => { onAdd(selected.map(id => catalog.find(exercise => exercise.id === id)).filter(Boolean)); onClose(); }}>{selected.length ? `Add ${selected.length} exercise${selected.length === 1 ? '' : 's'}` : 'Select exercises to add'}</button></div>
+    <div className="picker-footer"><button type="button" className="button primary wide" disabled={!selected.length} onClick={() => dismiss(0, () => onAdd(selected.map(id => catalog.find(exercise => exercise.id === id)).filter(Boolean)))}>{selected.length ? `Add ${selected.length} exercise${selected.length === 1 ? '' : 's'}` : 'Select exercises to add'}</button></div>
   </dialog>;
 }

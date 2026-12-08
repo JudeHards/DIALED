@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import ExercisePicker, { MuscleLabels } from './ExercisePicker';
 
 const catalog = [
@@ -89,7 +89,7 @@ describe('exercise muscle filtering', () => {
     expect(screen.getByRole('checkbox', { name: 'Incline Press' })).toBeTruthy();
   });
 
-  it('retains selected exercises across filters and returns their full part data', () => {
+  it('retains selected exercises across filters and returns their full part data', async () => {
     const onAdd = vi.fn();
     const onClose = vi.fn();
     picker({ onAdd, onClose });
@@ -98,7 +98,29 @@ describe('exercise muscle filtering', () => {
     fireEvent.click(screen.getByRole('checkbox', { name: 'Lateral Raise' }));
     fireEvent.click(screen.getByRole('button', { name: 'Add 2 exercises' }));
     expect(onAdd).toHaveBeenCalledWith([catalog[0], catalog[2]]);
-    expect(onClose).toHaveBeenCalledOnce();
+    await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+  });
+
+  it('closes once from Close, Escape or a backdrop tap, but not from taps inside the sheet', async () => {
+    let onClose;
+    for (const close of [
+      () => fireEvent.click(screen.getByRole('button', { name: 'Close' })),
+      () => fireEvent(screen.getByRole('dialog'), new Event('cancel', { cancelable: true })),
+      () => {
+        const dialog = screen.getByRole('dialog');
+        dialog.getBoundingClientRect = () => ({ left: 0, right: 400, top: 300, bottom: 800, width: 400, height: 500 });
+        fireEvent.click(dialog, { clientX: 200, clientY: 500 });
+        expect(onClose).not.toHaveBeenCalled();
+        fireEvent.click(dialog, { clientX: 200, clientY: 100 });
+      },
+    ]) {
+      onClose = vi.fn();
+      picker({ onClose });
+      close();
+      fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+      await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+      cleanup();
+    }
   });
 
   it('clears the search without losing selected exercises or the muscle filter', () => {
