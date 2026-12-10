@@ -1869,3 +1869,229 @@ section.panel.exercise-card .recommendation .recommendation-disclosure {
   flex-wrap: wrap;
   margin-bottom: 10px;
 }
+
+/* Exercise picker: a centred dialog on wide screens, a drag-to-dismiss bottom sheet on
+   phones. Entry motion uses @starting-style, so browsers without it simply skip the
+   animation. Drag offset arrives from JS as --sheet-drag and --sheet-progress. */
+.picker-dialog {
+  --sheet-ease: cubic-bezier(.32,.72,0,1);
+  transition: opacity .2s ease, scale .2s ease, translate .36s var(--sheet-ease);
+}
+
+@starting-style {
+  .picker-dialog[open] {
+    opacity: 0;
+    scale: .96;
+  }
+}
+
+.picker-dialog::backdrop {
+  opacity: calc(1 - var(--sheet-progress, 0));
+  transition: opacity .3s ease;
+}
+
+@starting-style {
+  .picker-dialog[open]::backdrop {
+    opacity: 0;
+  }
+}
+
+.picker-dragging,
+.picker-dragging::backdrop {
+  transition: none;
+}
+
+.sheet-grabber {
+  flex-shrink: 0;
+}
+
+.sheet-handle {
+  display: none;
+}
+
+@media (max-width:640px) {
+  .picker-dialog {
+    top: auto;
+    bottom: var(--picker-viewport-bottom, 0px);
+    left: 0;
+    right: 0;
+    width: 100%;
+    max-width: none;
+    margin: 0;
+    transform: none;
+    translate: 0 var(--sheet-drag, 0px);
+    height: calc(var(--picker-viewport-height, 100dvh) - env(safe-area-inset-top) - 12px);
+    max-height: calc(var(--picker-viewport-height, 100dvh) - env(safe-area-inset-top) - 12px);
+    border-width: 1px 0 0;
+    border-radius: 20px 20px 0 0;
+    padding: 0 max(16px, env(safe-area-inset-right)) calc(12px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+    box-shadow: 0 -12px 40px #0008;
+  }
+  @starting-style {
+    .picker-dialog[open] {
+      opacity: 1;
+      scale: 1;
+      translate: 0 100%;
+    }
+  }
+  .picker-dialog.picker-keyboard-open {
+    padding-bottom: 12px;
+  }
+  .sheet-grabber {
+    touch-action: none;
+    cursor: grab;
+    padding-top: 6px;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+  .picker-dragging .sheet-grabber {
+    cursor: grabbing;
+  }
+  .sheet-handle {
+    display: block;
+    width: 36px;
+    height: 5px;
+    margin: 0 auto 6px;
+    border-radius: 3px;
+    background: #4a5f69;
+  }
+  .picker-header .text-button {
+    min-height: 44px;
+  }
+}
+
+@media (prefers-reduced-motion:reduce) {
+  .picker-dialog::backdrop {
+    transition: none;
+  }
+}
+
+/* Route changes: View Transitions. Browsers without the API never reach these rules'
+   pseudo-elements, so they fall back to an instant swap. Only the page area moves;
+   the header, status strip and tab bar are captured separately and stay still. */
+.app-header {
+  view-transition-name: app-header;
+}
+
+.connection-strip {
+  view-transition-name: app-status;
+}
+
+.main-content {
+  view-transition-name: page;
+}
+
+.bottom-menu {
+  view-transition-name: tab-bar;
+}
+
+::view-transition-old(root),
+::view-transition-new(root),
+::view-transition-group(page) {
+  animation: none;
+}
+
+::view-transition-old(page) {
+  animation: 140ms ease-in both page-fade-out;
+}
+
+::view-transition-new(page) {
+  animation: 240ms cubic-bezier(.2,.8,.2,1) 40ms both page-fade-in;
+}
+
+:root[data-nav-direction=forward]::view-transition-old(page) {
+  animation: 260ms cubic-bezier(.32,.72,0,1) both page-slide-out-left;
+}
+
+:root[data-nav-direction=forward]::view-transition-new(page) {
+  animation: 300ms cubic-bezier(.32,.72,0,1) both page-slide-in-right;
+}
+
+:root[data-nav-direction=back]::view-transition-old(page) {
+  animation: 260ms cubic-bezier(.32,.72,0,1) both page-slide-out-right;
+}
+
+:root[data-nav-direction=back]::view-transition-new(page) {
+  animation: 300ms cubic-bezier(.32,.72,0,1) both page-slide-in-left;
+}
+
+@keyframes page-fade-out { to { opacity: 0; } }
+@keyframes page-fade-in { from { opacity: 0; translate: 0 6px; } }
+@keyframes page-slide-out-left { to { opacity: 0; translate: -24% 0; } }
+@keyframes page-slide-in-right { from { opacity: 0; translate: 32% 0; } }
+@keyframes page-slide-out-right { to { opacity: 0; translate: 24% 0; } }
+@keyframes page-slide-in-left { from { opacity: 0; translate: -32% 0; } }
+
+@media (prefers-reduced-motion:reduce) {
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation: none !important;
+  }
+}
+
+/* Update available toast: sits above the tab bar, clear of the home indicator. */
+.update-toast {
+  position: fixed;
+  z-index: 30;
+  left: 50%;
+  bottom: calc(84px + env(safe-area-inset-bottom));
+  translate: -50% 0;
+  width: min(440px, calc(100% - 24px));
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 10px 10px 16px;
+  background: #18272f;
+  border: 1px solid #3c525d;
+  border-radius: 14px;
+  box-shadow: 0 10px 30px #0009;
+  view-transition-name: update-toast;
+  transition: translate .36s cubic-bezier(.32,.72,0,1), opacity .2s ease;
+}
+
+@starting-style {
+  .update-toast {
+    opacity: 0;
+    translate: -50% 16px;
+  }
+}
+
+.update-toast p {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  min-width: 0;
+  font-size: .8125rem;
+  line-height: 1.35;
+}
+
+.update-toast p span {
+  color: #a7b5bc;
+}
+
+.update-toast-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.update-toast .button {
+  min-height: 44px;
+  padding-block: 8px;
+}
+
+.app-shell.keyboard-open .update-toast {
+  display: none;
+}
+
+/* While the toast is up, make room for it so it never hides the last control. */
+.app-shell:has(.update-toast) .main-content {
+  padding-bottom: calc(190px + env(safe-area-inset-bottom));
+}
+
+html:has(.update-toast) {
+  scroll-padding-bottom: 210px;
+}

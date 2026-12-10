@@ -4,7 +4,7 @@ import { cleanup, render, screen } from '@testing-library/react';
 import { exercises } from '@dialed/shared';
 
 const mocks = vi.hoisted(() => ({ training: {} }));
-vi.mock('react-router-dom', () => ({ Link: ({ children, to }) => <a href={to}>{children}</a> }));
+vi.mock('react-router-dom', () => ({ useLocation: () => ({ pathname: '/' }), Link: ({ children, to }) => <a href={to}>{children}</a> }));
 vi.mock('../lib/Training', () => ({ useTraining: () => mocks.training }));
 import Welcome from './Welcome';
 
