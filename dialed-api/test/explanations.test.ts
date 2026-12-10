@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { recommend } from '@dialed/shared';
-import { Explanations } from '../src/services/explanations';
+import { configuredExplanations, DEFAULT_GROQ_MODEL, Explanations, groqGenerator } from '../src/services/explanations';
 import { userA, userB, workout } from './fixtures';
 
 describe('AI explanations are optional and isolated from numeric decisions', () => {
@@ -43,5 +43,31 @@ describe('AI explanations are optional and isolated from numeric decisions', () 
     now = 60_001;
     expect((await service.explain(userA, exercise, { ...decision, proposedKg: 11 })).source).toBe('ai');
     expect(generate).toHaveBeenCalledTimes(12);
+  });
+});
+
+describe('Groq provider', () => {
+  const exercise = workout().exercises[0];
+  const decision = recommend(exercise, []);
+  const fakeClient = (choice: unknown) => {
+    const create = vi.fn(async (_body: Record<string, unknown>) => ({ choices: [choice] }));
+    return { create, client: { chat: { completions: { create } } } as unknown as Parameters<typeof groqGenerator>[0] };
+  };
+  it('requests strict JSON-schema output with low reasoning effort and parses the answer', async () => {
+    const { create, client } = fakeClient({ finish_reason: 'stop', message: { content: '{"explanation":"Repeat the weight to build consistency."}' } });
+    const result = await new Explanations(groqGenerator(client, DEFAULT_GROQ_MODEL)).explain(userA, exercise, decision);
+    expect(result).toEqual({ explanation: 'Repeat the weight to build consistency.', source: 'ai' });
+    const body = create.mock.calls[0][0] as { response_format: { json_schema: object }; messages: unknown };
+    expect(body).toMatchObject({ model: 'openai/gpt-oss-20b', reasoning_effort: 'low', include_reasoning: false });
+    expect(body.response_format.json_schema).toMatchObject({ name: 'explanation', strict: true });
+    expect(JSON.stringify(body.messages)).not.toContain(userA);
+  });
+  it('falls back to the rule explanation when the response is cut off', async () => {
+    const { client } = fakeClient({ finish_reason: 'length', message: { content: '{"expl' } });
+    expect((await new Explanations(groqGenerator(client, DEFAULT_GROQ_MODEL)).explain(userA, exercise, decision)).source).toBe('rules');
+  });
+  it('is chosen when GROQ_API_KEY is set and is off without any key', async () => {
+    expect((await configuredExplanations({}).explain(userA, exercise, decision)).source).toBe('rules');
+    expect(configuredExplanations({ GROQ_API_KEY: 'gsk_test' })).toBeInstanceOf(Explanations);
   });
 });

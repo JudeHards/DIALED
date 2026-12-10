@@ -36,16 +36,47 @@ export class Explanations {
     }
   }
 }
-export function configuredExplanations() {
-  const { OPENAI_API_KEY: apiKey, OPENAI_MODEL: model } = process.env;
-  if (!apiKey || !model) return new Explanations();
-  const openai = new OpenAI({ apiKey, timeout: 8000, maxRetries: 0 });
-  return new Explanations(async facts => {
-    const response = await openai.responses.create({ model, store: false, max_output_tokens: 250,
-      instructions: 'Explain the supplied deterministic training decision in one or two plain sentences. Do not change the decision or invent evidence. Use no numbers, URLs, medical advice, or new recommendations. Missing effort ratings are unknown. Explain only these supplied facts.',
-      input: facts, text: { format: { type: 'json_schema', name: 'explanation', strict: true, schema: { type: 'object', properties: { explanation: { type: 'string' } }, required: ['explanation'], additionalProperties: false } } },
+const INSTRUCTIONS = 'Explain the supplied deterministic training decision in one or two plain sentences. Do not change the decision or invent evidence. Use no numbers, URLs, medical advice, or new recommendations. Missing effort ratings are unknown. Explain only these supplied facts.';
+const JSON_SCHEMA = { type: 'object', properties: { explanation: { type: 'string' } }, required: ['explanation'], additionalProperties: false } as const;
+export const GROQ_BASE_URL = 'https://api.groq.com/openai/v1';
+export const DEFAULT_GROQ_MODEL = 'openai/gpt-oss-20b';
+
+type ChatClient = Pick<OpenAI, 'chat'>;
+/** Groq serves an OpenAI-compatible Chat Completions API with strict JSON-schema outputs on GPT-OSS models. */
+export function groqGenerator(client: ChatClient, model: string): Generate {
+  return async facts => {
+    const completion = await client.chat.completions.create({
+      model, max_completion_tokens: 1024, temperature: 0.3,
+      // GPT-OSS reasons before answering; low effort keeps latency down for a one-sentence answer.
+      // `reasoning_effort` and `include_reasoning` are Groq parameters the OpenAI SDK types do not cover.
+      ...({ reasoning_effort: 'low', include_reasoning: false } as object),
+      messages: [{ role: 'system', content: INSTRUCTIONS }, { role: 'user', content: facts }],
+      response_format: { type: 'json_schema', json_schema: { name: 'explanation', strict: true, schema: JSON_SCHEMA } },
+    });
+    const choice = completion.choices[0];
+    if (!choice || choice.finish_reason !== 'stop' || !choice.message.content) throw new Error('Incomplete response');
+    return JSON.parse(choice.message.content);
+  };
+}
+
+function openAIGenerator(client: OpenAI, model: string): Generate {
+  return async facts => {
+    const response = await client.responses.create({ model, store: false, max_output_tokens: 250, instructions: INSTRUCTIONS,
+      input: facts, text: { format: { type: 'json_schema', name: 'explanation', strict: true, schema: JSON_SCHEMA } },
     });
     if (response.status !== 'completed') throw new Error('Incomplete response');
     return JSON.parse(response.output_text);
-  });
+  };
+}
+
+/** Groq is preferred when GROQ_API_KEY is set; OpenAI remains a fallback provider. Keys stay server-side. */
+export function configuredExplanations(env: NodeJS.ProcessEnv = process.env) {
+  if (env.GROQ_API_KEY) {
+    const client = new OpenAI({ apiKey: env.GROQ_API_KEY, baseURL: GROQ_BASE_URL, timeout: 8000, maxRetries: 0 });
+    return new Explanations(groqGenerator(client, env.GROQ_MODEL || DEFAULT_GROQ_MODEL));
+  }
+  if (env.OPENAI_API_KEY && env.OPENAI_MODEL) {
+    return new Explanations(openAIGenerator(new OpenAI({ apiKey: env.OPENAI_API_KEY, timeout: 8000, maxRetries: 0 }), env.OPENAI_MODEL));
+  }
+  return new Explanations();
 }
