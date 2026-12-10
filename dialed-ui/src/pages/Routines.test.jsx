@@ -5,7 +5,7 @@ import { exercises } from '@dialed/shared';
 import { routineExercise, sessionExercise } from '../lib/models';
 
 const mocks = vi.hoisted(() => ({ navigate: vi.fn(), training: {}, discardDraft: vi.fn(), saveDraft: vi.fn(), syncDrafts: vi.fn() }));
-vi.mock('react-router-dom', () => ({ useNavigate: () => mocks.navigate, Link: ({ children, to, className }) => <a className={className} href={to}>{children}</a> }));
+vi.mock('react-router-dom', () => ({ useLocation: () => ({ pathname: '/' }), useNavigate: () => mocks.navigate, Link: ({ children, to, className }) => <a className={className} href={to}>{children}</a> }));
 vi.mock('../lib/Training', () => ({ useTraining: () => mocks.training }));
 vi.mock('../lib/offline', () => ({ cached: vi.fn(), discardDraft: mocks.discardDraft, saveDraft: mocks.saveDraft, syncDrafts: mocks.syncDrafts }));
 import Routines from './Routines';

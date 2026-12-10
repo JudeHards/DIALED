@@ -1,4 +1,6 @@
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { useParams } from 'react-router-dom';
+import { TransitionLink as Link } from '../components/TransitionLink';
+import { useTransitionNavigate as useNavigate } from '../lib/transitions';
 import { useState } from 'react';
 import { useTraining } from '../lib/Training';
 import { MuscleLabels } from '../components/ExercisePicker';

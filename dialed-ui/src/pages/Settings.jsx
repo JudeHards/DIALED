@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useTransitionNavigate as useNavigate } from '../lib/transitions';
 import { profileSchema } from '@dialed/shared';
 import { useTraining } from '../lib/Training';
 import { useAuth } from '../lib/Auth';
