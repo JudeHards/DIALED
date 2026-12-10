@@ -121,6 +121,15 @@ describe('one session in progress', () => {
     Object.assign(workout.exercises[0].sets[0], { reps: 8, completed: true });
     expect(hasLoggedSets(workout)).toBe(true);
   });
+  it('abandons sessions with only typed weights once left for six hours, but never logged sets', () => {
+    const typedStale = session(8, { typed: true }); const typedFresh = session(1, { typed: true });
+    const logged = session(48, { entered: true }); const review = session(9, { typed: true, state: 'conflict' });
+    const result = inProgress([typedStale, typedFresh, logged, review], now);
+    expect(result.current).toBe(logged);
+    expect(result.abandoned).toEqual([typedStale]);
+    expect(result.sessions).toEqual([typedFresh, review, logged]);
+    expect(inProgress([typedStale], now)).toEqual({ current: null, sessions: [], abandoned: [typedStale] });
+  });
   it('resumes the newest session with logged sets and abandons only untouched extras', () => {
     const older = session(30, { entered: true }); const newer = session(2); const oldest = session(50, { state: 'pending' });
     const review = session(40, { state: 'conflict' }); const finished = session(1, { entered: true, status: 'completed' });
@@ -134,14 +143,5 @@ describe('one session in progress', () => {
     expect(inProgress([stale, fresh], now)).toEqual({ current: fresh, sessions: [fresh], abandoned: [stale] });
     expect(inProgress([stale], now)).toEqual({ current: null, sessions: [], abandoned: [stale] });
     expect(inProgress([], now).current).toBeNull();
-  });
-  it('abandons sessions with only typed weights once left for six hours, but never logged sets', () => {
-    const typedStale = session(8, { typed: true }); const typedFresh = session(1, { typed: true });
-    const logged = session(48, { entered: true }); const review = session(9, { typed: true, state: 'conflict' });
-    const result = inProgress([typedStale, typedFresh, logged, review], now);
-    expect(result.current).toBe(logged);
-    expect(result.abandoned).toEqual([typedStale]);
-    expect(result.sessions).toEqual([typedFresh, review, logged]);
-    expect(inProgress([typedStale], now)).toEqual({ current: null, sessions: [], abandoned: [typedStale] });
   });
 });
