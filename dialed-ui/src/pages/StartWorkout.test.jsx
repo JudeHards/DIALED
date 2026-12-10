@@ -5,7 +5,7 @@ import { cleanup, fireEvent, render, screen, waitFor, act } from '@testing-libra
 import { exercises } from '@dialed/shared';
 
 const mocks = vi.hoisted(() => ({ params: {}, navigate: vi.fn(), training: {}, draft: vi.fn(), drafts: vi.fn(), discardDraft: vi.fn(), saveDraft: vi.fn(), syncDrafts: vi.fn(), adoptCloudVersion: vi.fn() }));
-vi.mock('react-router-dom', () => ({ useParams: () => mocks.params, useNavigate: () => mocks.navigate, Link: ({ children, to }) => <a href={to}>{children}</a> }));
+vi.mock('react-router-dom', () => ({ useLocation: () => ({ pathname: '/' }), useParams: () => mocks.params, useNavigate: () => mocks.navigate, Link: ({ children, to }) => <a href={to}>{children}</a> }));
 vi.mock('../lib/Training', () => ({ useTraining: () => mocks.training }));
 vi.mock('../lib/offline', () => ({ draft: mocks.draft, drafts: mocks.drafts, discardDraft: mocks.discardDraft, saveDraft: mocks.saveDraft, syncDrafts: mocks.syncDrafts, adoptCloudVersion: mocks.adoptCloudVersion, separateCopy: value => value }));
 vi.mock('../components/Recommendation', () => ({ default: ({ onApply }) => <button onClick={() => onApply(45)}>Apply test load</button> }));

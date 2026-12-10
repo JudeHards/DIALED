@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { useParams } from 'react-router-dom';
+import { TransitionLink as Link } from '../components/TransitionLink';
+import { useTransitionNavigate as useNavigate } from '../lib/transitions';
 import { workoutSchema } from '@dialed/shared';
 import { useTraining } from '../lib/Training';
 import { draft, drafts, discardDraft, saveDraft, syncDrafts, adoptCloudVersion, separateCopy } from '../lib/offline';
