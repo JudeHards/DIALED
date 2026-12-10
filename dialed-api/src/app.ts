@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { saveWorkoutSchema, saveRoutineSchema, profileSchema, recommend, weeklySummary } from '@dialed/shared';
 import { HttpError, SupabaseRepository, type Repository } from './services/repository';
 import { configuredExplanations, type Explanations } from './services/explanations';
+import { configuredRestAlerts, restAlertSchema, type RestAlerts } from './services/restAlerts';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { extname, join } from 'node:path';
@@ -23,9 +24,10 @@ const idSchema = z.string().uuid();
 // Shared contracts can be loaded through either the ESM or CommonJS Zod export.
 // Validate the error shape rather than relying on cross-module instanceof checks.
 const validationErrorSchema = z.object({ name: z.literal('ZodError'), issues: z.array(z.object({ path: z.array(z.union([z.string(), z.number()])), message: z.string() })) });
-export function createApp(options: { authenticate?: Authenticate; explanations?: Explanations; frontendDirectory?: string } = {}) {
+export function createApp(options: { authenticate?: Authenticate; explanations?: Explanations; restAlerts?: RestAlerts; frontendDirectory?: string } = {}) {
   const app = express();
   const explanations = options.explanations ?? configuredExplanations();
+  const restAlerts = options.restAlerts ?? configuredRestAlerts();
   app.disable('x-powered-by');
   app.use(cors({ origin: (process.env.APP_ORIGINS ?? 'http://localhost:5173,http://127.0.0.1:5173').split(',') }));
   app.use(express.json({ limit: '1mb' }));
@@ -91,6 +93,13 @@ export function createApp(options: { authenticate?: Authenticate; explanations?:
   app.get('/api/summary/weekly', async (_req, res) => {
     const repo = (res.locals.context as Context).repo;
     res.json(weeklySummary(await repo.workouts(), (await repo.profile())?.timezone ?? 'UTC'));
+  });
+  app.get('/api/rest-alerts/config', (_req, res) => res.json({ publicKey: restAlerts.publicKey }));
+  app.put('/api/rest-alerts/:id', (req, res) => {
+    restAlerts.schedule((res.locals.context as Context).userId, idSchema.parse(req.params.id), restAlertSchema.parse(req.body)); res.status(204).end();
+  });
+  app.delete('/api/rest-alerts/:id', (req, res) => {
+    restAlerts.cancel((res.locals.context as Context).userId, idSchema.parse(req.params.id)); res.status(204).end();
   });
   if (options.frontendDirectory) {
     const index = join(options.frontendDirectory, 'index.html');

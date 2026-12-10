@@ -11,6 +11,7 @@ import SetRow, { PrescriptionEditor } from '../components/SetEditor';
 import SetLogger from '../components/SetLogger';
 import UndoToast from '../components/UndoToast';
 import Recommendation from '../components/Recommendation';
+import { useRestTimer } from '../lib/RestTimer';
 
 export default function StartWorkout() {
   const { id } = useParams();
@@ -33,6 +34,7 @@ export default function StartWorkout() {
   const editRevision = useRef(0);
   const storageFailed = useRef(false);
   const row = rows.find(r => r.id === id);
+  const rest = useRestTimer();
 
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   useEffect(() => {
@@ -143,7 +145,11 @@ export default function StartWorkout() {
   }
 
   function logSet(exerciseId, updated) {
+    const exercise = current.current.exercises.find(item => item.id === exerciseId);
+    const before = exercise?.sets.find(item => item.id === updated.id);
     updateSet(exerciseId, updated);
+    // Logging a set starts rest for that exercise, unless the timer is set to manual.
+    if (exercise && rest.prefs.autoStart && !(before && isSetComplete(before)) && isSetComplete(updated)) rest.start({ ...exercise, workoutId: current.current.id }, { warmup: updated.warmup });
     select(nextOpenSet(current.current, updated.id)?.set.id ?? null);
   }
 
@@ -254,6 +260,7 @@ export default function StartWorkout() {
         <p className="muted small-text set-entry-help">{suggestions[exercise.id].some(Boolean) ? 'Faint values are from last time. ' : ''}Tap a set to edit it. Swipe left to delete.</p>
         <ol className="set-list" aria-label={`${exercise.snapshot.name} sets`}>{exercise.sets.map((set, setIndex) => <SetRow key={set.id} set={set} index={setIndex} suggestion={suggestions[exercise.id][setIndex]} selected={target?.set.id === set.id} onSelect={() => select(set.id)} onDelete={() => deleteSet(exercise.id, set.id)}/>)}</ol>
         <button className="button dashed wide" disabled={exercise.sets.length >= 50} onClick={() => addSet(exercise.id)}>+ Add set</button>
+        {!rest.prefs.autoStart && <button type="button" className="text-button" onClick={() => rest.start({ ...exercise, workoutId: workout.id })}>Start rest timer</button>}
       </section>; })}</div>
       {!workout.exercises.length && <div className="empty"><span className="empty-symbol" aria-hidden="true">＋</span><h2>A fresh start</h2><p>Add your first exercise, or start from a saved routine.</p><Link className="text-button" to="/routines">Browse your routines →</Link></div>}
       <div className="stack section-gap"><button className="button dashed wide" disabled={workout.exercises.length >= 50} onClick={() => setPicker(true)}>+ Add exercise</button><p className="muted small-text">Warm-up sets are saved, but don’t count toward muscle summaries or weight suggestions.</p></div>
