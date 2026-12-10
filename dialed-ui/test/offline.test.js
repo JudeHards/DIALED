@@ -239,4 +239,18 @@ describe('discarding sessions', () => {
     expect((await drafts('alice')).map(row => row.id)).toEqual([logged.id]);
     expect(await discardAbandoned('alice')).toBe(0);
   });
+  it('cleans up empty sessions already saved to the account, keeping any with logged sets', async () => {
+    const hours = h => new Date(Date.now() - h * 3600000).toISOString();
+    const logged = { ...fixture(), startedAt: hours(30) };
+    const suggested = newWorkout(null, exercises); suggested.startedAt = hours(20); suggested.exercises = [sessionExercise(exercises[0])];
+    suggested.exercises[0].sets = suggested.exercises[0].sets.map(set => ({ ...set, weight: 60 }));
+    const blank = newWorkout(null, exercises); blank.startedAt = hours(40);
+    const api = storageApi();
+    for (const workout of [logged, suggested, blank]) api.records.set(workout.id, { ...structuredClone(workout), version: 1 });
+    await mergeRemote('alice', [...api.records.values()]);
+    expect(await discardAbandoned('alice')).toBe(2);
+    await syncDrafts('alice', api);
+    expect([...api.records.keys()]).toEqual([logged.id]);
+    expect((await drafts('alice')).map(row => row.id)).toEqual([logged.id]);
+  });
 });
