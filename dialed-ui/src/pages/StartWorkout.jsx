@@ -1,13 +1,15 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { TransitionLink as Link } from '../components/TransitionLink';
 import { useTransitionNavigate as useNavigate } from '../lib/transitions';
 import { workoutSchema } from '@dialed/shared';
 import { useTraining } from '../lib/Training';
 import { draft, drafts, discardDraft, saveDraft, syncDrafts, adoptCloudVersion, separateCopy } from '../lib/offline';
-import { emptySet, hasEnteredSets, inProgress, isSetComplete, newWorkout, sessionExercise, downloadJson, previousWorkout, previousSets } from '../lib/models';
+import { emptySet, hasEnteredSets, inProgress, isSetComplete, newWorkout, sessionExercise, downloadJson, previousWorkout, previousSets, setSuggestions, allSets, nextOpenSet } from '../lib/models';
 import ExercisePicker, { MuscleLabels } from '../components/ExercisePicker';
-import SetEditor, { PrescriptionEditor } from '../components/SetEditor';
+import SetRow, { PrescriptionEditor } from '../components/SetEditor';
+import SetLogger from '../components/SetLogger';
+import UndoToast from '../components/UndoToast';
 import Recommendation from '../components/Recommendation';
 
 export default function StartWorkout() {
@@ -20,6 +22,10 @@ export default function StartWorkout() {
   const [busy, setBusy] = useState(false);
   const [pendingWrites, setPendingWrites] = useState(0);
   const [discarding, setDiscarding] = useState(false);
+  const [selectedId, setSelectedId] = useState(null);
+  const [toast, setToast] = useState(null);
+  const dismissToast = useCallback(() => setToast(null), []);
+  const dock = useRef(null);
   const queue = useRef(Promise.resolve());
   const current = useRef(null);
   const mounted = useRef(true);
@@ -80,6 +86,28 @@ export default function StartWorkout() {
     return () => window.removeEventListener('beforeunload', protectUnsaved);
   }, [pendingWrites]);
 
+  const hasDock = Boolean(workout?.exercises.length);
+  // Publish the dock's height so the page can reserve room for it, and lift the dock
+  // above the iOS keyboard (fixed elements otherwise stay behind it).
+  useEffect(() => {
+    const element = dock.current;
+    if (!element) return undefined;
+    const root = document.documentElement;
+    const resize = typeof ResizeObserver === 'function' ? new ResizeObserver(() => root.style.setProperty('--dock-h', `${element.offsetHeight}px`)) : null;
+    resize?.observe(element);
+    const viewport = window.visualViewport;
+    const lift = () => root.style.setProperty('--kb-offset', `${viewport ? Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop) : 0}px`);
+    viewport?.addEventListener('resize', lift);
+    viewport?.addEventListener('scroll', lift);
+    return () => {
+      resize?.disconnect();
+      viewport?.removeEventListener('resize', lift);
+      viewport?.removeEventListener('scroll', lift);
+      root.style.removeProperty('--dock-h');
+      root.style.removeProperty('--kb-offset');
+    };
+  }, [hasDock]);
+
   function change(update) {
     if (busy) return;
     const next = typeof update === 'function' ? update(current.current) : update;
@@ -103,6 +131,51 @@ export default function StartWorkout() {
 
   function changeExercise(exerciseId, update) {
     change(value => ({ ...value, exercises: value.exercises.map(exercise => exercise.id === exerciseId ? update(exercise) : exercise) }));
+  }
+
+  function updateSet(exerciseId, updated) {
+    changeExercise(exerciseId, value => ({ ...value, sets: value.sets.map(item => item.id === updated.id ? updated : item) }));
+  }
+
+  function select(setId) {
+    setSelectedId(setId);
+    if (setId) requestAnimationFrame(() => document.querySelector(`[data-set-id="${setId}"]`)?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' }));
+  }
+
+  function logSet(exerciseId, updated) {
+    updateSet(exerciseId, updated);
+    select(nextOpenSet(current.current, updated.id)?.set.id ?? null);
+  }
+
+  function deleteSet(exerciseId, setId) {
+    const exercise = current.current.exercises.find(item => item.id === exerciseId);
+    const position = exercise?.sets.findIndex(item => item.id === setId) ?? -1;
+    if (position < 0) return;
+    const removed = exercise.sets[position];
+    changeExercise(exerciseId, value => ({ ...value, sets: value.sets.filter(item => item.id !== setId) }));
+    if (selectedId === setId) setSelectedId(null);
+    setToast({ key: crypto.randomUUID(), message: `${removed.warmup ? 'Warm-up set' : `Set ${position + 1}`} deleted`,
+      undo: () => changeExercise(exerciseId, value => ({ ...value, sets: [...value.sets.slice(0, position), removed, ...value.sets.slice(position)] })) });
+  }
+
+  function removeExercise(exerciseId) {
+    const position = current.current.exercises.findIndex(item => item.id === exerciseId);
+    if (position < 0) return;
+    const removed = current.current.exercises[position];
+    change(value => ({ ...value, exercises: value.exercises.filter(item => item.id !== exerciseId) }));
+    setToast({ key: crypto.randomUUID(), message: `${removed.snapshot.name} removed`,
+      undo: () => change(value => ({ ...value, exercises: [...value.exercises.slice(0, position), removed, ...value.exercises.slice(position)] })) });
+  }
+
+  function undo() {
+    toast?.undo();
+    setToast(null);
+  }
+
+  function addSet(exerciseId) {
+    const set = emptySet();
+    changeExercise(exerciseId, value => ({ ...value, sets: [...value.sets, set] }));
+    select(set.id);
   }
 
   async function complete() {
@@ -159,6 +232,9 @@ export default function StartWorkout() {
   const sets = workout.exercises.flatMap(exercise => exercise.sets).filter(set => !set.warmup);
   const completedSets = sets.filter(isSetComplete).length;
   const previous = previousWorkout(workout, rows);
+  const suggestions = Object.fromEntries(workout.exercises.map((exercise, index) => [exercise.id, setSuggestions(exercise, previousSets(workout, index, previous))]));
+  const target = allSets(workout).find(item => item.set.id === selectedId) ?? nextOpenSet(workout);
+  const canComplete = !busy && row?.state !== 'conflict' && workout.exercises.some(exercise => exercise.sets.some(isSetComplete));
   const savedMessage = storageFailed.current ? 'Device save needs attention' : pendingWrites ? 'Saving to this device…' : row?.state === 'conflict' ? 'Saved on this device · review sync conflict' : row?.state === 'synced' ? 'Saved to your account' : 'Saved on this device · waiting to sync';
   return <>
     <div className="page-heading session-heading"><div className="eyebrow">SHOW UP. PUT IN THE WORK.</div><h1>Workout in progress</h1><p role="status" aria-live="polite">{savedMessage}</p></div>
@@ -168,26 +244,33 @@ export default function StartWorkout() {
     {row?.state === 'conflict' && <div className="notice"><p>This workout changed on another device. Use the account version or keep this draft as a separate workout. A backup of this device’s version is available in Settings.</p><div className="row wrap"><button className="button" disabled={busy} onClick={() => resolve(false)}>Use account version</button><button className="button" disabled={busy} onClick={() => resolve(true)}>Keep as separate workout</button></div></div>}
     <fieldset className="session-fields" disabled={busy}><legend className="sr-only">Workout exercises and sets</legend>
       <div className="stack section-gap">{workout.exercises.map((exercise, index) => {
-        const priorSets = previousSets(workout, index, previous);
         return <section className="panel exercise-card" key={exercise.id}>
-        <div className="row between"><span className="eyebrow">EXERCISE {String(index + 1).padStart(2, '0')}</span><button className="text-button" aria-label={`Remove ${exercise.snapshot.name}`} onClick={() => change(value => ({ ...value, exercises: value.exercises.filter(item => item.id !== exercise.id) }))}>Remove</button></div>
+        <div className="row between"><span className="eyebrow">EXERCISE {String(index + 1).padStart(2, '0')}</span><button className="text-button" aria-label={`Remove ${exercise.snapshot.name}`} onClick={() => removeExercise(exercise.id)}>Remove</button></div>
         <h2>{exercise.snapshot.name}</h2><MuscleLabels exercise={exercise.snapshot}/>
         <p className="muted small-text">{exercise.snapshot.equipment === 'dumbbell' ? 'Log kg per dumbbell.' : exercise.snapshot.equipment === 'bodyweight' ? 'Log added weight; use 0 kg for bodyweight.' : 'Log the total working weight in kg.'}</p>
         <details className="targets"><summary>{exercise.prescription.workingSets ?? '—'} working {exercise.prescription.workingSets === 1 ? 'set' : 'sets'} · {exercise.prescription.repMin ?? '—'}–{exercise.prescription.repMax ?? '—'} reps · Edit targets</summary><PrescriptionEditor value={exercise.prescription} onChange={prescription => changeExercise(exercise.id, value => ({ ...value, prescription }))}/><p className="muted small-text">Changing targets keeps your logged sets. Add or remove sets below.</p></details>
         <Recommendation workout={{ ...workout, version: row?.serverVersion ?? workout.version }} synced={row?.state === 'synced' && !pendingWrites} exercise={exercise} onApply={weight => changeExercise(exercise.id, value => ({ ...value, sets: value.sets.map(set => !isSetComplete(set) && !set.warmup && set.weight === null ? { ...set, weight } : set) }))}/>
         <p className="muted small-text" id={`rir-help-${exercise.id}`}>RIR is optional: how many more reps you could have done.</p>
-        <p className="muted small-text set-entry-help">{priorSets.some(Boolean) ? 'Faint values are from last time. ' : ''}Enter and leave the reps field to log a set.</p>
-        <div className="set-heading" aria-hidden="true"><span>SET</span><span>KG</span><span>REPS</span><span>RIR</span></div>
-        {exercise.sets.map((set, setIndex) => <SetEditor key={set.id} set={set} index={setIndex} previous={priorSets[setIndex]} rirHelpId={`rir-help-${exercise.id}`} onChange={updated => changeExercise(exercise.id, value => ({ ...value, sets: value.sets.map(item => item.id === set.id ? updated : item) }))} onRemove={() => changeExercise(exercise.id, value => ({ ...value, sets: value.sets.filter(item => item.id !== set.id) }))}/>)}
-        <button className="button dashed wide" disabled={exercise.sets.length >= 50} onClick={() => changeExercise(exercise.id, value => ({ ...value, sets: [...value.sets, emptySet()] }))}>+ Add set</button>
+        <p className="muted small-text set-entry-help">{suggestions[exercise.id].some(Boolean) ? 'Faint values are from last time. ' : ''}Tap a set to edit it. Swipe left to delete.</p>
+        <ol className="set-list" aria-label={`${exercise.snapshot.name} sets`}>{exercise.sets.map((set, setIndex) => <SetRow key={set.id} set={set} index={setIndex} suggestion={suggestions[exercise.id][setIndex]} selected={target?.set.id === set.id} onSelect={() => select(set.id)} onDelete={() => deleteSet(exercise.id, set.id)}/>)}</ol>
+        <button className="button dashed wide" disabled={exercise.sets.length >= 50} onClick={() => addSet(exercise.id)}>+ Add set</button>
       </section>; })}</div>
       {!workout.exercises.length && <div className="empty"><span className="empty-symbol" aria-hidden="true">＋</span><h2>A fresh start</h2><p>Add your first exercise, or start from a saved routine.</p><Link className="text-button" to="/routines">Browse your routines →</Link></div>}
       <div className="stack section-gap"><button className="button dashed wide" disabled={workout.exercises.length >= 50} onClick={() => setPicker(true)}>+ Add exercise</button><p className="muted small-text">Warm-up sets are saved, but don’t count toward muscle summaries or weight suggestions.</p></div>
     </fieldset>
-    <div className="session-finish"><span className="muted small-text">{completedSets ? `${completedSets} working set${completedSets === 1 ? '' : 's'} logged. Finish when you’re ready.` : 'Enter weight and reps, then leave the reps field to log your first set.'}</span><button className="button primary wide" disabled={busy || row?.state === 'conflict' || !workout.exercises.some(exercise => exercise.sets.some(isSetComplete))} onClick={complete}>{busy ? 'Saving workout…' : 'Complete workout ✓'}</button>
+    <div className="session-finish"><span className="muted small-text">{completedSets ? `${completedSets} working set${completedSets === 1 ? '' : 's'} logged. Finish when you’re ready.` : 'Adjust weight and reps below, then press Log set.'}</span><button className="button primary wide" disabled={!canComplete} onClick={complete}>{busy ? 'Saving workout…' : 'Complete workout ✓'}</button>
       {row?.state !== 'conflict' && (discarding
         ? <div className="notice"><p>Discard this workout? {hasEnteredSets(workout) ? 'The sets you’ve entered will be deleted.' : 'Nothing has been entered yet.'}</p><div className="row wrap"><button className="button" disabled={busy} onClick={discard}>Discard workout</button><button className="text-button" disabled={busy} onClick={() => setDiscarding(false)}>Keep workout</button></div></div>
         : <button className="text-button" disabled={busy} onClick={() => setDiscarding(true)}>Discard workout</button>)}</div>
+    {workout.exercises.length > 0 && <div className="set-dock" ref={dock}>
+      <fieldset className="set-dock-fields" disabled={busy}><legend className="sr-only">Log the current set</legend>
+        <SetLogger target={target} suggestion={target ? suggestions[target.exercise.id][target.index] : null}
+          onChange={updated => updateSet(target.exercise.id, updated)} onLog={updated => logSet(target.exercise.id, updated)}
+          onDelete={() => deleteSet(target.exercise.id, target.set.id)} onDone={() => select(nextOpenSet(current.current, target.set.id)?.set.id ?? null)}
+          finish={<div className="set-logger-finish"><p><strong>All sets logged.</strong> Add a set to an exercise, or finish up.</p><button type="button" className="button primary log-button" disabled={!canComplete} onClick={complete}>{busy ? 'Saving workout…' : 'Complete workout ✓'}</button></div>}/>
+      </fieldset>
+    </div>}
+    <UndoToast toast={toast} onUndo={undo} onDismiss={dismissToast}/>
     {picker && <ExercisePicker catalog={catalog} limit={50 - workout.exercises.length} onClose={() => setPicker(false)} onAdd={items => change(value => ({ ...value, exercises: [...value.exercises, ...items.map(exercise => sessionExercise(exercise))] }))}/>}
   </>;
 }

@@ -1,7 +1,7 @@
 import { hasLoggedSets } from '../src/lib/models';
 import { describe, expect, it } from 'vitest';
 import { exercises } from '@dialed/shared';
-import { legacyRecords, newWorkout, recoverLegacy, routineExercise, sessionExercise, previousWorkout, previousSets, isSetComplete, hasEnteredSets, inProgress } from '../src/lib/models';
+import { legacyRecords, newWorkout, recoverLegacy, routineExercise, sessionExercise, previousWorkout, previousSets, isSetComplete, hasEnteredSets, inProgress, setSuggestions, nextOpenSet } from '../src/lib/models';
 
 describe('routine and session models', () => {
   it('starts independent sessions without modifying a reusable routine or catalogue', () => {
@@ -143,5 +143,22 @@ describe('one session in progress', () => {
     expect(inProgress([stale, fresh], now)).toEqual({ current: fresh, sessions: [fresh], abandoned: [stale] });
     expect(inProgress([stale], now)).toEqual({ current: null, sessions: [], abandoned: [stale] });
     expect(inProgress([], now).current).toBeNull();
+  });
+});
+
+describe('logging dock targeting', () => {
+  const set = (over = {}) => ({ id: crypto.randomUUID(), weight: null, reps: null, rir: null, warmup: false, completed: false, ...over });
+  it('suggests last session first, then carries forward the previous logged set', () => {
+    const logged = set({ weight: 50, reps: 8, completed: true });
+    const exercise = { sets: [logged, set(), set(), set({ warmup: true })] };
+    const prior = [null, null, { weight: 52.5, reps: 6, completed: true }, null];
+    expect(setSuggestions(exercise, prior)).toEqual([null, { weight: 50, reps: 8, source: 'carry' }, { weight: 52.5, reps: 6, source: 'last' }, null]);
+  });
+  it('finds the next open set after the one just logged, wrapping to earlier gaps', () => {
+    const a = set(), b = set({ weight: 1, reps: 1, completed: true }), c = set();
+    const workout = { exercises: [{ sets: [a, b] }, { sets: [c] }] };
+    expect(nextOpenSet(workout, b.id).set).toBe(c);
+    expect(nextOpenSet(workout, c.id).set).toBe(a);
+    expect(nextOpenSet({ exercises: [{ sets: [b] }] })).toBeNull();
   });
 });

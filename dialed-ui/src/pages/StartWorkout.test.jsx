@@ -91,7 +91,7 @@ describe('workout editor persistence', () => {
     render(<StartWorkout/>);
     fireEvent.change(await screen.findByLabelText('Workout name'), { target: { value: 'Recovered latest name' } });
     await screen.findByText(/Device storage failed/);
-    fireEvent.click(screen.getByRole('button', { name: /Complete workout/ }));
+    fireEvent.click(screen.getAllByRole('button', { name: /Complete workout/ })[0]);
     await waitFor(() => expect(mocks.navigate).toHaveBeenCalledWith(`/workout/${id}`));
     const saved = mocks.saveDraft.mock.calls.at(-1)[1];
     expect(saved).toMatchObject({ id, name: 'Recovered latest name', status: 'completed' });
@@ -116,8 +116,8 @@ describe('workout editor persistence', () => {
 });
 
 
-describe('repeating previous working sets', () => {
-  it('saves only the set confirmed by reps focus and blur, retaining that status when reopened', async () => {
+describe('one-thumb set logging', () => {
+  function withPrevious() {
     const workout = fixture();
     const template = workout.exercises[0].sets[0];
     workout.exercises[0].sets = [
@@ -129,34 +129,66 @@ describe('repeating previous working sets', () => {
     previous.exercises[0].sets = workout.exercises[0].sets.map((set, index) => ({ ...set, weight: 40 + index, reps: 10, completed: true }));
     mocks.training.rows = [{ state: 'synced', workout: previous }];
     mocks.draft.mockResolvedValue({ workout });
+    return workout;
+  }
+
+  it('logs a repeated set with one tap, advances to the next set, and keeps status when reopened', async () => {
+    withPrevious();
     const view = render(<StartWorkout/>);
-    const reps = await screen.findByLabelText('Set 1 reps');
-    expect(reps.value).toBe('');
-    expect(reps.placeholder).toBe('10');
-    expect(screen.getByLabelText('Set 2 weight in kg').value).toBe('');
-    expect(screen.getByLabelText('Set 2 weight in kg').placeholder).toBe('41');
+    const weight = await screen.findByLabelText('Weight in kg');
+    expect(weight.value).toBe('');
+    expect(weight.placeholder).toBe('40');
+    expect(screen.getByRole('button', { name: /Set 2: 41 kg × 10 reps. Not logged/ })).toBeTruthy();
     expect(screen.getByRole('progressbar').getAttribute('aria-valuenow')).toBe('0');
-    expect(screen.getByRole('button', { name: /Complete workout/ }).disabled).toBe(true);
+    expect(screen.getAllByRole('button', { name: /Complete workout/ })[0].disabled).toBe(true);
+    fireEvent.blur(screen.getByLabelText('Reps'));
     expect(mocks.saveDraft).not.toHaveBeenCalled();
-    fireEvent.focus(reps);
-    expect(screen.getByRole('progressbar').getAttribute('aria-valuenow')).toBe('0');
-    fireEvent.blur(reps);
+    fireEvent.click(screen.getByRole('button', { name: /^Log set.*40 kg × 10/ }));
     await waitFor(() => expect(mocks.saveDraft).toHaveBeenCalledTimes(1));
     expect(screen.getByRole('progressbar').getAttribute('aria-valuenow')).toBe('1');
+    expect(screen.getByLabelText('Weight in kg').placeholder).toBe('41');
+    expect(screen.getByText(/^Set 2 of 3/)).toBeTruthy();
     const savedDraft = structuredClone(mocks.saveDraft.mock.calls[0][1]);
     view.unmount();
     mocks.draft.mockResolvedValue({ workout: savedDraft });
     render(<StartWorkout/>);
-    await screen.findByLabelText('Set 1 reps');
+    await screen.findByLabelText('Weight in kg');
     expect(screen.getByRole('progressbar').getAttribute('aria-valuenow')).toBe('1');
-    expect(screen.getByLabelText('Set 1 reps').className).not.toContain('previous-value');
-    expect(screen.getByLabelText('Set 2 reps').className).toContain('previous-value');
-    fireEvent.click(screen.getByRole('button', { name: /Complete workout/ }));
+    expect(screen.getByText(/^Set 2 of 3/)).toBeTruthy();
+    fireEvent.click(screen.getAllByRole('button', { name: /Complete workout/ })[0]);
     await waitFor(() => expect(mocks.navigate).toHaveBeenCalledWith(`/workout/${id}`));
     const completed = mocks.saveDraft.mock.calls.at(-1)[1];
-    expect(completed.status).toBe('completed');
     expect(completed.exercises[0].sets.map(set => set.completed)).toEqual([true, false, false]);
+    expect(completed.exercises[0].sets[0]).toMatchObject({ weight: 40, reps: 10 });
     expect(completed.exercises[0].sets[1]).toMatchObject({ weight: null, reps: null });
     expect(completed.exercises[0].sets[2]).toMatchObject({ weight: 35, reps: 9, completed: false });
+  });
+
+  it('retargets the dock when a set is tapped', async () => {
+    withPrevious();
+    render(<StartWorkout/>);
+    fireEvent.click(await screen.findByRole('button', { name: /^Set 3:/ }));
+    expect(screen.getByText(/^Set 3 of 3/)).toBeTruthy();
+    expect(screen.getByLabelText('Weight in kg').value).toBe('35');
+  });
+
+  it('deletes a set at once and restores it in place with Undo', async () => {
+    withPrevious();
+    render(<StartWorkout/>);
+    fireEvent.click(await screen.findByRole('button', { name: /^Delete set 1 of 3/ }));
+    await waitFor(() => expect(screen.getByText('Set 1 deleted')).toBeTruthy());
+    expect(mocks.saveDraft.mock.calls.at(-1)[1].exercises[0].sets).toHaveLength(2);
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    await waitFor(() => expect(mocks.saveDraft.mock.calls.at(-1)[1].exercises[0].sets).toHaveLength(3));
+    expect(mocks.saveDraft.mock.calls.at(-1)[1].exercises[0].sets[2]).toMatchObject({ weight: 35, reps: 9 });
+    expect(screen.queryByText('Set 1 deleted')).toBeNull();
+  });
+
+  it('removes an exercise with Undo instead of a confirmation', async () => {
+    render(<StartWorkout/>);
+    fireEvent.click(await screen.findByRole('button', { name: `Remove ${exercises[0].name}` }));
+    await waitFor(() => expect(mocks.saveDraft.mock.calls.at(-1)[1].exercises).toHaveLength(0));
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    await waitFor(() => expect(mocks.saveDraft.mock.calls.at(-1)[1].exercises).toHaveLength(1));
   });
 });

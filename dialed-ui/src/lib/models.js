@@ -81,3 +81,22 @@ export function downloadJson(value, name) {
   const url = URL.createObjectURL(new Blob([JSON.stringify(value, null, 2)], { type: 'application/json' }));
   const a = document.createElement('a'); a.href = url; a.download = name; a.click(); URL.revokeObjectURL(url);
 }
+
+// What the logging dock prefills for a set: last session's matching set, otherwise the
+// most recent logged set of the same kind earlier in this exercise (carry forward).
+export function setSuggestions(exercise, priorSets = []) {
+  return exercise.sets.map((set, index) => {
+    if (priorSets[index]) return { weight: priorSets[index].weight, reps: priorSets[index].reps, source: 'last' };
+    const earlier = exercise.sets.slice(0, index).filter(item => item.warmup === set.warmup && isSetComplete(item)).at(-1);
+    return earlier ? { weight: earlier.weight, reps: earlier.reps, source: 'carry' } : null;
+  });
+}
+
+// Sets in logging order, used to pick the next set the dock should target.
+export const allSets = workout => workout.exercises.flatMap(exercise => exercise.sets.map((set, index) => ({ exercise, set, index })));
+export function nextOpenSet(workout, afterSetId = null) {
+  const sets = allSets(workout);
+  const start = afterSetId ? sets.findIndex(item => item.set.id === afterSetId) + 1 : 0;
+  const ordered = [...sets.slice(start), ...sets.slice(0, start)];
+  return ordered.find(item => !isSetComplete(item.set)) ?? null;
+}

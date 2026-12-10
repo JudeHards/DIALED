@@ -1,6 +1,6 @@
-import { useId, useRef } from 'react';
+import { useId, useRef, useState } from 'react';
 import { prescriptionSchema } from '@dialed/shared';
-import { hasSetValues, isSetComplete } from '../lib/models';
+import { isSetComplete } from '../lib/models';
 
 export function PrescriptionEditor({ value, onChange, disabled = false }) {
   const errorId = useId();
@@ -11,32 +11,63 @@ export function PrescriptionEditor({ value, onChange, disabled = false }) {
   </>;
 }
 
-export default function SetEditor({ set, index, onChange, onRemove, rirHelpId, previous = null }) {
-  const errorId = useId();
-  const previousId = useId();
-  const repsFocused = useRef(false);
-  const suggested = key => set[key] === null && previous?.[key] != null;
-  const resolved = key => set[key] ?? previous?.[key] ?? null;
-  const validWeight = set.weight === null || (Number.isFinite(set.weight) && set.weight >= 0 && set.weight <= 2000);
-  const validReps = set.reps === null || (Number.isInteger(set.reps) && set.reps >= 1 && set.reps <= 1000);
-  const validRir = set.rir === null || (Number.isInteger(set.rir) && set.rir >= 0 && set.rir <= 10);
-  function field(key, value) {
-    const next = { ...set, [key]: value };
-    onChange({ ...next, completed: key !== 'reps' && isSetComplete(next) });
+const formatKg = value => value == null ? '—' : String(Math.round(value * 100) / 100);
+const SWIPE_DELETE_RATIO = 0.4;
+const SWIPE_DELETE_VELOCITY = 0.6; // px per ms: a quick flick deletes without dragging far
+
+// One logged or upcoming set. Tap to edit it in the logging dock; swipe left to delete.
+// Deleting is undoable, so the swipe commits immediately instead of asking to confirm.
+export default function SetRow({ set, index, suggestion = null, selected = false, onSelect, onDelete }) {
+  const [dx, setDx] = useState(0);
+  const [leaving, setLeaving] = useState(false);
+  const gesture = useRef(null);
+  const swiped = useRef(false);
+  const done = isSetComplete(set);
+  const weight = set.weight ?? suggestion?.weight ?? null;
+  const reps = set.reps ?? suggestion?.reps ?? null;
+  const hinted = key => !done && set[key] == null && suggestion?.[key] != null;
+
+  function down(event) {
+    if (event.pointerType === 'mouse' && event.button !== 0) return;
+    gesture.current = { x: event.clientX, y: event.clientY, t: Date.now(), axis: null, id: event.pointerId, width: event.currentTarget.offsetWidth };
+    swiped.current = false;
   }
-  function confirmReps() {
-    if (!repsFocused.current) return;
-    repsFocused.current = false;
-    const next = { ...set, weight: resolved('weight'), reps: resolved('reps') };
-    onChange({ ...next, completed: hasSetValues(next) });
+  function move(event) {
+    const g = gesture.current;
+    if (!g || g.id !== event.pointerId) return;
+    const mx = event.clientX - g.x, my = event.clientY - g.y;
+    if (!g.axis && Math.hypot(mx, my) > 8) {
+      g.axis = Math.abs(mx) > Math.abs(my) ? 'x' : 'y';
+      if (g.axis === 'x') event.currentTarget.setPointerCapture?.(event.pointerId);
+    }
+    if (g.axis === 'x') { swiped.current = true; setDx(Math.min(0, mx)); }
   }
-  return <div className={`set-row ${isSetComplete(set) ? 'set-complete' : ''}`}>
-    <span className="set-number">{index + 1}</span>
-    <label><span className="sr-only">Set {index + 1} weight in kg</span><input type="number" min="0" max="2000" step="0.01" inputMode="decimal" enterKeyHint="next" className={suggested('weight') ? 'previous-value' : undefined} aria-invalid={!validWeight} aria-describedby={[!validWeight && errorId, suggested('weight') && previousId].filter(Boolean).join(' ') || undefined} placeholder={previous?.weight != null ? String(previous.weight) : 'kg'} value={set.weight ?? ''} onChange={event => field('weight', event.target.value === '' ? null : Number(event.target.value))}/></label>
-    <label><span className="sr-only">Set {index + 1} reps</span><input type="number" min="1" max="1000" step="1" inputMode="numeric" enterKeyHint="done" className={suggested('reps') ? 'previous-value' : undefined} aria-invalid={!validReps} aria-describedby={[!validReps && errorId, previous && previousId].filter(Boolean).join(' ') || undefined} placeholder={previous?.reps != null ? String(previous.reps) : 'Reps'} value={set.reps ?? ''} onFocus={() => { repsFocused.current = true; }} onBlur={confirmReps} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); event.currentTarget.blur(); } }} onChange={event => field('reps', event.target.value === '' ? null : Number(event.target.value))}/></label>
-    <label><span className="sr-only">Set {index + 1} reps in reserve (optional)</span><input type="number" min="0" max="10" step="1" inputMode="numeric" enterKeyHint="done" aria-invalid={!validRir} aria-describedby={[rirHelpId, !validRir && errorId].filter(Boolean).join(' ') || undefined} placeholder="RIR" value={set.rir ?? ''} onChange={event => field('rir', event.target.value === '' ? null : Number(event.target.value))}/></label>
-    {(!validWeight || !validReps || !validRir) && <p className="field-error set-validation" id={errorId} role="status">Use 0–2,000 kg, 1–1,000 whole reps, and optional RIR from 0–10.</p>}
-    {previous && <span className="sr-only" id={previousId}>Previous set: {previous.weight} kg × {previous.reps} reps. Faint values are hints; typing replaces just that field. Enter and leave the reps field to log this set.</span>}
-    <div className="set-options"><label><input type="checkbox" aria-label={`Set ${index + 1} is a warm-up`} checked={set.warmup} onChange={event => onChange({ ...set, warmup: event.target.checked })}/> Warm-up</label>{isSetComplete(set) && <span className="set-logged">Logged ✓</span>}<button type="button" className="text-button" aria-label={`Remove set ${index + 1}`} onClick={onRemove}>Remove</button></div>
-  </div>;
+  function up(event) {
+    const g = gesture.current;
+    gesture.current = null;
+    if (!g || g.axis !== 'x') { setDx(0); return; }
+    const mx = Math.min(0, event.clientX - g.x);
+    const velocity = -mx / Math.max(1, Date.now() - g.t);
+    if (-mx > g.width * SWIPE_DELETE_RATIO || (velocity > SWIPE_DELETE_VELOCITY && -mx > 40)) {
+      setLeaving(true);
+      setDx(-g.width);
+      setTimeout(onDelete, 180);
+    } else setDx(0);
+  }
+  function cancel() { gesture.current = null; setDx(0); }
+
+  const status = done ? 'Logged' : selected ? 'Up next' : 'Not logged';
+  const description = `${weight == null ? 'No weight' : `${formatKg(weight)} kg`} × ${reps == null ? 'no reps' : `${reps} reps`}${set.rir != null ? `, ${set.rir} reps in reserve` : ''}${set.warmup ? ', warm-up' : ''}`;
+  return <li className={`set-swipe${leaving ? ' leaving' : ''}`}>
+    <span className="set-swipe-delete" aria-hidden="true" style={{ opacity: Math.min(1, -dx / 80) }}>Delete</span>
+    <button type="button" className={`set-row${done ? ' set-complete' : ''}${selected ? ' set-selected' : ''}`} style={dx ? { transform: `translateX(${dx}px)`, transition: gesture.current ? 'none' : undefined } : undefined}
+      aria-pressed={selected} aria-label={`Set ${index + 1}${set.warmup ? ' (warm-up)' : ''}: ${description}. ${status}.`}
+      onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={cancel}
+      onClick={() => { if (swiped.current) { swiped.current = false; return; } onSelect(); }}>
+      <span className="set-number">{set.warmup ? 'W' : index + 1}</span>
+      <span className="set-values"><span className={hinted('weight') ? 'previous-value' : undefined}>{formatKg(weight)}</span><small> kg</small> <span aria-hidden="true">×</span> <span className={hinted('reps') ? 'previous-value' : undefined}>{reps ?? '—'}</span></span>
+      <span className="set-rir">{set.rir != null ? `RIR ${set.rir}` : ''}</span>
+      <span className="set-status" aria-hidden="true">{done ? '✓' : selected ? '●' : ''}</span>
+    </button>
+  </li>;
 }
