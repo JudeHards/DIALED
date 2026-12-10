@@ -1,7 +1,7 @@
+import { hasLoggedSets } from '../src/lib/models';
 import { describe, expect, it } from 'vitest';
 import { exercises } from '@dialed/shared';
 import { legacyRecords, newWorkout, recoverLegacy, routineExercise, sessionExercise, previousWorkout, previousSets, isSetComplete, hasEnteredSets, inProgress } from '../src/lib/models';
-import { hasLoggedSets } from '../src/lib/models';
 
 describe('routine and session models', () => {
   it('starts independent sessions without modifying a reusable routine or catalogue', () => {
