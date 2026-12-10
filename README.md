@@ -15,7 +15,7 @@ An installable workout log: React/Vite frontend, Express/TypeScript API, shared 
 - Account-scoped IndexedDB drafts, cached data, reconnect/startup retries, and conflict recovery. Legacy local-storage records remain untouched and require reviewed import in Settings.
 - An expanded exercise catalogue, including Step Ups, with snapshots of primary/secondary muscles and specific heads or regions. Weekly summaries track muscle groups, specific parts, and exercise biases from completed working sets in completed sessions, Monday–Sunday in the saved timezone. Biases describe an exercise's intended emphasis; set counts do not measure activation or guarantee isolation of a head.
 - A rest timer that starts when a set is logged. It stores the end time rather than counting down, so it stays correct after iOS suspends the app or the page reloads. It keeps the screen awake with the Screen Wake Lock API, chimes at the end, and can send a lock-screen alert through Web Push (on iPhone, only from the Home Screen app on iOS 16.4+). Rest defaults to 2:30 for compound lifts and 1:30 for isolation; −15/+15 adjustments are remembered per exercise.
-- Deterministic next-session load recommendations with explicit Apply. Two comparable sessions are required for progression; mixed weights and bodyweight do not receive automatic adjustments. Optional OpenAI explanations cannot change numeric decisions and fail back to the rule explanation.
+- Deterministic next-session load recommendations with explicit Apply. Two comparable sessions are required for progression; mixed weights and bodyweight do not receive automatic adjustments. Optional AI explanations (Groq, or OpenAI) cannot change numeric decisions and fail back to the rule explanation.
 
 ## Local setup
 
@@ -48,7 +48,7 @@ npm run dev:ui
 
 Open http://localhost:5173. The API defaults to port 3000. `APP_ORIGINS` controls allowed frontend origins. Restart Vite after changing its environment. Create an account and follow the verification email, or use a dedicated test account in your development Supabase project.
 
-For optional AI explanations, set both `OPENAI_API_KEY` and `OPENAI_MODEL` on the API server. Select a model supporting Responses Structured Outputs. No OpenAI credentials are needed for logging or rule-based recommendations. Only relevant performance and the calculated decision are sent; no account identity or free-text notes are sent.
+For optional AI explanations, set `GROQ_API_KEY` on the API server (create one at https://console.groq.com/keys). `GROQ_MODEL` defaults to `openai/gpt-oss-20b`; any Groq model that supports strict JSON-schema Structured Outputs works. Calls go through Groq's OpenAI-compatible Chat Completions endpoint with low reasoning effort, an 8 second timeout and no retries, so a slow or failed call falls straight back to the rule explanation. OpenAI is still supported as an alternative: leave `GROQ_API_KEY` empty and set both `OPENAI_API_KEY` and `OPENAI_MODEL` (a model supporting Responses Structured Outputs). No AI credentials are needed for logging or rule-based recommendations. Only relevant performance and the calculated decision are sent; no account identity or free-text notes are sent.
 
 ### Rest-timer alerts (optional)
 
