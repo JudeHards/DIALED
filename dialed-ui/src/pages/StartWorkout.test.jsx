@@ -9,7 +9,7 @@ vi.mock('react-router-dom', () => ({ useLocation: () => ({ pathname: '/' }), use
 vi.mock('../lib/Training', () => ({ useTraining: () => mocks.training }));
 vi.mock('../lib/offline', () => ({ draft: mocks.draft, drafts: mocks.drafts, discardDraft: mocks.discardDraft, saveDraft: mocks.saveDraft, syncDrafts: mocks.syncDrafts, adoptCloudVersion: mocks.adoptCloudVersion, separateCopy: value => value }));
 vi.mock('../components/Recommendation', () => ({ default: ({ onApply }) => <button onClick={() => onApply(45)}>Apply test load</button> }));
-vi.mock('../lib/RestTimer', () => ({ useRestTimer: () => ({ prefs: { autoStart: true }, start: mocks.startRest }) }));
+vi.mock('../lib/RestTimer.jsx', () => ({ useRestTimer: () => ({ prefs: { autoStart: true }, start: mocks.startRest }) }));
 import StartWorkout from './StartWorkout';
 
 const id = '11111111-1111-4111-8111-111111111111';

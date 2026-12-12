@@ -1,5 +1,5 @@
 import { Link, useLocation } from 'react-router-dom';
-import { useRestClock, useRestTimer } from '../lib/RestTimer';
+import { useRestClock, useRestTimer } from '../lib/RestTimer.jsx';
 import { formatClock, progress, spokenDuration } from '../lib/restTimer';
 
 const radius = 20;

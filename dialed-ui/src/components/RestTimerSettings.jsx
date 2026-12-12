@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useRestTimer } from '../lib/RestTimer';
+import { useRestTimer } from '../lib/RestTimer.jsx';
 
 const alertCopy = {
   install: 'On iPhone, alerts need Dialed on your Home Screen: in Safari tap Share, then Add to Home Screen, and open it from there.',

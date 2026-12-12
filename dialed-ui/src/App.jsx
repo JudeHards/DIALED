@@ -3,7 +3,7 @@ import { Routes, Route, Navigate, useLocation, useNavigationType } from 'react-r
 import { ChartNoAxesColumn, History, ListChecks } from 'lucide-react';
 import { AuthProvider, AuthScreen, useAuth } from './lib/Auth';
 import { TrainingProvider, useTraining } from './lib/Training';
-import { RestTimerProvider, useRestTimer } from './lib/RestTimer';
+import { RestTimerProvider, useRestTimer } from './lib/RestTimer.jsx';
 import RestTimerBar from './components/RestTimerBar';
 import { TransitionNavLink as NavLink } from './components/TransitionLink';
 import UpdateToast from './components/UpdateToast';

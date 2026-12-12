@@ -11,7 +11,7 @@ import SetRow, { PrescriptionEditor } from '../components/SetEditor';
 import SetLogger from '../components/SetLogger';
 import UndoToast from '../components/UndoToast';
 import Recommendation from '../components/Recommendation';
-import { useRestTimer } from '../lib/RestTimer';
+import { useRestTimer } from '../lib/RestTimer.jsx';
 
 export default function StartWorkout() {
   const { id } = useParams();

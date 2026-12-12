@@ -5,7 +5,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 const mocks = vi.hoisted(() => ({ training: {}, pathname: '/start-workout/w1' }));
 vi.mock('./Training', () => ({ useTraining: () => mocks.training }));
 vi.mock('react-router-dom', () => ({ useLocation: () => ({ pathname: mocks.pathname }), Link: ({ children, to }) => <a href={to}>{children}</a> }));
-import { RestTimerProvider, useRestTimer } from './RestTimer';
+import { RestTimerProvider, useRestTimer } from './RestTimer.jsx';
 import RestTimerBar from '../components/RestTimerBar';
 
 const exercise = { id: 'e1', exerciseId: 'bench', workoutId: 'w1', snapshot: { name: 'Bench Press', movement: 'compound' } };
