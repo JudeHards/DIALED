@@ -58,7 +58,7 @@ export default function SetRow({ set, index, suggestion = null, selected = false
 
   const status = done ? 'Logged' : selected ? 'Up next' : 'Not logged';
   const description = `${weight == null ? 'No weight' : `${formatKg(weight)} kg`} × ${reps == null ? 'no reps' : `${reps} reps`}${set.rir != null ? `, ${set.rir} reps in reserve` : ''}${set.warmup ? ', warm-up' : ''}`;
-  return <li className={`set-swipe${leaving ? ' leaving' : ''}`}>
+  return <li className={`set-swipe${leaving ? ' leaving' : ''}`} data-set-id={set.id}>
     <span className="set-swipe-delete" aria-hidden="true" style={{ opacity: Math.min(1, -dx / 80) }}>Delete</span>
     <button type="button" className={`set-row${done ? ' set-complete' : ''}${selected ? ' set-selected' : ''}`} style={dx ? { transform: `translateX(${dx}px)`, transition: gesture.current ? 'none' : undefined } : undefined}
       aria-pressed={selected} aria-label={`Set ${index + 1}${set.warmup ? ' (warm-up)' : ''}: ${description}. ${status}.`}

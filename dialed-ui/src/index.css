@@ -545,18 +545,6 @@ small,.small-text {
   font-size: 1.25rem;
 }
 
-.targets {
-  margin: 15px 0;
-  border-block: 1px solid #27383f;
-  padding: 13px 0;
-}
-
-.targets summary {
-  font-size: .75rem;
-  color: #b3c5cd;
-  cursor: pointer;
-}
-
 .prescription-grid {
   display: grid;
   grid-template-columns: repeat(4,minmax(0,1fr));
@@ -583,12 +571,6 @@ small,.small-text {
 .recommendation .eyebrow {
   font-size: .75rem;
   margin: 0;
-}
-
-.recommendation-action {
-  font-size: .75rem;
-  text-transform: uppercase;
-  color: #c5e7a2;
 }
 
 .recommendation strong {
@@ -902,36 +884,6 @@ small,.small-text {
 
 /* Session feedback and accessible editor states. */
 
-.session-progress {
-  display: flex;
-  align-items: center;
-  gap: 20px;
-  margin: 0 0 24px;
-  padding: 15px 0;
-  border-block: 1px solid #263941;
-  color: #91a7b1;
-  font-size: .75rem;
-}
-
-.session-progress strong {
-  color: #c5f36b;
-  font-size: 1.1rem;
-}
-
-.progress-track {
-  flex: 1;
-  overflow: hidden;
-  border-radius: 5px;
-  background: #22343e;
-  height: 5px;
-}
-
-.progress-track>div {
-  height: 100%;
-  background: #c5f36b;
-  transition: width .2s ease;
-}
-
 .session-fields {
   border: 0;
   padding: 0;
@@ -1072,13 +1024,6 @@ section.panel.exercise-card .muscle-labels {
   margin-bottom: 4px;
 }
 
-section.panel.exercise-card details.targets {
-  margin-top: 4px;
-  margin-bottom: 4px;
-  padding-top: 4px;
-  padding-bottom: 4px;
-}
-
 section.panel.exercise-card aside.recommendation {
   margin-bottom: 8px;
   padding-top: 4px;
@@ -1095,19 +1040,6 @@ section.panel.exercise-card aside.recommendation>.row:nth-child(2) {
 
 section.panel.exercise-card .recommendation details {
   margin-block: 4px;
-}
-
-.session-heading {
-  margin-bottom: 16px;
-}
-
-.session-heading p {
-  margin-top: 8px;
-}
-
-.session-progress {
-  margin-bottom: 14px;
-  padding-block: 9px;
 }
 
 .session-fields>.stack.section-gap {
@@ -1423,7 +1355,7 @@ input:disabled,select:disabled,textarea:disabled {
   line-height: 1.5;
 }
 
-.targets summary,.muscle-part-details summary,.recommendation summary {
+.muscle-part-details summary,.recommendation summary {
   line-height: 1.5;
 }
 
@@ -1596,12 +1528,6 @@ input:disabled,select:disabled,textarea:disabled {
   .picker-header .text-button {
     padding-inline: 8px;
   }
-  .session-progress {
-    gap: 12px;
-  }
-  .session-progress>span {
-    flex-shrink: 0;
-  }
 }
 
 @media (max-width:380px) {
@@ -1734,10 +1660,6 @@ input[type=search]::-webkit-search-cancel-button {
   flex-shrink: 0;
 }
 
-.set-entry-help {
-  margin: 6px 0 12px;
-}
-
 section.panel.exercise-card .recommendation .recommendation-disclosure {
   margin: 0;
 }
@@ -1749,14 +1671,6 @@ section.panel.exercise-card .recommendation .recommendation-disclosure {
 
 .recommendation-disclosure > summary strong {
   font-size: inherit;
-}
-
-.recommendation-disclosure > summary .recommendation-action {
-  display: block;
-  margin-left: 16px;
-  font-size: .75rem;
-  text-transform: none;
-  color: #9bafb7;
 }
 
 .recommendation-content {
@@ -1940,10 +1854,6 @@ section.panel.exercise-card .recommendation .recommendation-disclosure {
 
 html:has(.set-dock) {
   scroll-padding-bottom: calc(var(--dock-h, 280px) + 32px);
-}
-
-.set-entry-help {
-  margin: 6px 0 8px;
 }
 
 .set-list {
@@ -2237,12 +2147,6 @@ html:has(.set-dock) {
   grid-template-columns: 56px 1fr;
   gap: 10px;
   margin-top: 10px;
-}
-
-.icon-button {
-  padding: 0;
-  min-height: 56px;
-  color: #efb7a5;
 }
 
 .log-button {
@@ -2556,4 +2460,443 @@ html:has(.update-toast) {
 
 .app-shell.in-session.has-rest-timer .update-toast {
   bottom: calc(var(--dock-h, 280px) + 130px + env(safe-area-inset-bottom));
+}
+
+/* ---------- Compact session layout ---------- */
+/* Mid-workout the session bar replaces the app header and status strip, only the exercise
+   being logged is open, and the dock is trimmed, so set rows stay on screen above it. */
+.app-shell:has(.session-bar) .app-header,
+.app-shell:has(.session-bar) .connection-strip {
+  display: none;
+}
+
+.app-shell:has(.session-bar) .main-content {
+  padding-top: 0;
+}
+
+html:has(.session-bar) {
+  scroll-padding-top: 76px;
+}
+
+.session-bar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  display: grid;
+  grid-template-columns: 44px minmax(0,1fr) auto 32px;
+  align-items: center;
+  gap: 4px;
+  margin: 0 -28px 12px;
+  padding: calc(8px + env(safe-area-inset-top)) 16px 8px 12px;
+  background: #0b1114f0;
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+
+.session-back {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  margin-left: -6px;
+  border-radius: 12px;
+  color: #c3d0d5;
+}
+
+.session-back:active {
+  background: #16242b;
+}
+
+.session-bar .session-name {
+  min-width: 0;
+  width: 100%;
+  height: 40px;
+  min-height: 40px;
+  margin: 0;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: transparent;
+  color: inherit;
+  font-size: 1.0625rem;
+  font-weight: 700;
+  letter-spacing: -.01em;
+  text-overflow: ellipsis;
+}
+
+.session-bar .session-name:focus {
+  outline-offset: 0;
+  background: #0e171b;
+}
+
+.session-count {
+  padding: 0 4px;
+  font-size: .8125rem;
+  color: #91a7b1;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.session-count strong {
+  font-size: 1rem;
+  color: #c5f36b;
+}
+
+.session-saved {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  color: #71858f;
+}
+
+.session-saved.synced {
+  color: #8fb36a;
+}
+
+.session-saved.alert {
+  color: #efb7a5;
+}
+
+.session-saved.saving svg {
+  animation: session-spin 1s linear infinite;
+}
+
+@keyframes session-spin { to { rotate: 360deg; } }
+
+.session-bar-track {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background: #1d2c33;
+}
+
+.session-bar-track > div {
+  height: 100%;
+  background: #c5f36b;
+  transition: width .2s ease;
+}
+
+.session-exercises {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+section.panel.exercise-card {
+  padding: 12px 14px 6px;
+}
+
+section.panel.exercise-card.collapsed {
+  padding: 0;
+}
+
+.exercise-summary {
+  display: grid;
+  grid-template-columns: minmax(0,1fr) auto;
+  grid-template-areas: "name count" "detail count";
+  align-items: center;
+  column-gap: 12px;
+  width: 100%;
+  min-height: 56px;
+  padding: 9px 14px;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+}
+
+.exercise-summary:active {
+  background: #16242b;
+}
+
+.exercise-summary-name,
+.exercise-summary-detail {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.exercise-summary-name {
+  grid-area: name;
+  font-size: .9375rem;
+  font-weight: 600;
+}
+
+.exercise-summary-detail {
+  grid-area: detail;
+  font-size: .75rem;
+  color: #8da2ad;
+  font-variant-numeric: tabular-nums;
+}
+
+.exercise-summary-count {
+  grid-area: count;
+  font-size: .8125rem;
+  color: #91a7b1;
+  font-variant-numeric: tabular-nums;
+}
+
+.exercise-summary-count.complete {
+  color: #c5f36b;
+}
+
+.exercise-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+section.panel.exercise-card .exercise-head h2 {
+  font-size: 1.125rem;
+}
+
+.exercise-options {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 40px;
+  height: 40px;
+  margin-right: -8px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: #a7b5bc;
+}
+
+.exercise-options[aria-expanded=true] {
+  background: #1b2a31;
+  color: #e9eef0;
+}
+
+.exercise-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 2px 0 10px;
+}
+
+.meta-chip,
+.recommendation-chip {
+  display: inline-block;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: .75rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.meta-chip {
+  color: #b3c5cd;
+  background: #8da2ad14;
+  border: 1px solid #8da2ad25;
+}
+
+.recommendation-chip {
+  font-weight: 600;
+  color: #d2e9b3;
+  background: #b4e17a14;
+  border: 1px solid #a4cd7a30;
+}
+
+.recommendation-chip.muted-chip {
+  font-weight: 500;
+  color: #8da2ad;
+  background: transparent;
+  border-color: #8da2ad25;
+}
+
+section.panel.exercise-card .exercise-meta aside.recommendation {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+}
+
+/* Opened, the reasoning takes the full width below the chips. */
+.exercise-meta aside.recommendation:has(details[open]) {
+  flex-basis: 100%;
+}
+
+.exercise-meta .recommendation-disclosure > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  list-style: none;
+  cursor: pointer;
+}
+
+.exercise-meta .recommendation-disclosure > summary::-webkit-details-marker {
+  display: none;
+}
+
+.recommendation-why {
+  font-size: .75rem;
+  color: #9bb8c4;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.exercise-meta .recommendation-content {
+  margin-top: 6px;
+  padding: 10px 12px;
+  border-left: 2px solid #a4ce66;
+  border-radius: 0 7px 7px 0;
+  background: #a9d66608;
+}
+
+.exercise-tools {
+  margin: 0 0 10px;
+  padding: 10px 12px 2px;
+  border: 1px solid #27383f;
+  border-radius: 12px;
+  background: #0e171b;
+}
+
+.exercise-tools .muscle-labels {
+  margin-top: 0;
+}
+
+.tools-label {
+  margin: 10px 0 6px;
+  font-size: .75rem;
+  font-weight: 600;
+  color: #b3c5cd;
+}
+
+.danger-text {
+  color: #efb7a5;
+}
+
+section.panel.exercise-card .set-list {
+  margin: 0;
+}
+
+.add-set {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 8px;
+  border: 0;
+  border-top: 1px solid #263740;
+  background: transparent;
+  color: #9bb8c4;
+  font-size: .8125rem;
+}
+
+.session-add-exercise {
+  margin-top: 10px;
+}
+
+.session-tips {
+  margin-top: 4px;
+  font-size: .75rem;
+  color: #91a2aa;
+}
+
+.session-tips summary {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  cursor: pointer;
+}
+
+.session-tips ul {
+  display: grid;
+  gap: 4px;
+  margin: 0 0 8px;
+  padding-left: 18px;
+}
+
+.app-shell.in-session .session-finish {
+  margin-top: 8px;
+  padding-top: 14px;
+}
+
+/* A trimmer dock: delete sits in the header row, so Log set takes the full width. */
+.set-logger {
+  padding: 10px;
+  border-radius: 16px;
+}
+
+.set-logger-head {
+  gap: 8px;
+}
+
+.set-logger-title strong {
+  font-size: .875rem;
+}
+
+.set-logger-meta {
+  font-size: .6875rem;
+}
+
+.set-logger-head .chip-toggle {
+  min-height: 40px;
+  margin-left: auto;
+  padding: 0 10px;
+}
+
+.dock-delete {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 40px;
+  height: 40px;
+  border: 1px solid #354953;
+  border-radius: 999px;
+  background: transparent;
+  color: #efb7a5;
+}
+
+.stepper-pair {
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.stepper-button,
+.stepper-controls input {
+  height: 50px;
+}
+
+.rir-picker {
+  gap: 5px;
+  margin-top: 8px;
+}
+
+.rir-chip {
+  min-height: 36px;
+}
+
+.set-logger-actions {
+  grid-template-columns: 1fr;
+  margin-top: 8px;
+}
+
+.log-button {
+  min-height: 52px;
+}
+
+@media (max-width:540px) {
+  .session-bar {
+    margin-inline: calc(-1 * max(16px, env(safe-area-inset-left))) calc(-1 * max(16px, env(safe-area-inset-right)));
+    padding-left: max(8px, env(safe-area-inset-left));
+    padding-right: max(12px, env(safe-area-inset-right));
+  }
+}
+
+@media (prefers-reduced-motion:reduce) {
+  .session-saved.saving svg {
+    animation: none;
+  }
 }

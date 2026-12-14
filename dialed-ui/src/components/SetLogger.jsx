@@ -8,7 +8,7 @@ const RIR_CHOICES = [0, 1, 2, 3, 4, 5];
 
 // Large −/+ buttons for one-thumb adjustment. The value itself stays a real input,
 // so typing an unusual number is still one tap away.
-export function Stepper({ label, unit, value, hint, step, min, max, integer = false, onChange, inputRef }) {
+export function Stepper({ label, unit, unitText = unit, value, hint, step, min, max, integer = false, onChange, inputRef }) {
   const id = useId();
   const base = value ?? hint;
   function bump(direction) {
@@ -26,7 +26,7 @@ export function Stepper({ label, unit, value, hint, step, min, max, integer = fa
         className={value == null && hint != null ? 'previous-value' : undefined} placeholder={hint != null ? String(hint) : '—'}
         value={value ?? ''} onChange={event => onChange(event.target.value === '' ? null : Number(event.target.value))}
         onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur(); }}/>
-      <span className="stepper-unit" aria-hidden="true">{unit}</span>
+      <span className="stepper-unit" aria-hidden="true">{unitText}</span>
       <button type="button" className="stepper-button" aria-label={`Increase ${label.toLowerCase()} by ${step}`} disabled={base != null && base >= max} onClick={() => bump(1)}><Plus size={22} strokeWidth={2.4} aria-hidden="true"/></button>
     </div>
   </div>;
@@ -72,9 +72,10 @@ export default function SetLogger({ target, suggestion, onChange, onLog, onDelet
     <div className="set-logger-head">
       <div className="set-logger-title"><strong>{exercise.snapshot.name}</strong><span className="set-logger-meta">{position}{suggestion && !logged ? ` · ${suggestion.source === 'last' ? 'Last time' : 'Previous set'} ${suggestion.weight} kg × ${suggestion.reps}` : ''}</span></div>
       <label className="chip-toggle"><input type="checkbox" checked={set.warmup} onChange={event => { haptic('selection'); onChange({ ...set, warmup: event.target.checked }); }}/>Warm-up</label>
+      <button type="button" className="dock-delete" aria-label={`Delete ${position.toLowerCase()} of ${exercise.snapshot.name}`} onClick={() => { haptic('warning'); onDelete(); }}><Trash2 size={18} aria-hidden="true"/></button>
     </div>
     <div className="stepper-pair">
-      <Stepper label="Weight" unit="kg" value={set.weight} hint={suggestion?.weight} step={step} min={0} max={2000} inputRef={weightRef} onChange={value => edit('weight', value)}/>
+      <Stepper label="Weight" unit="kg" unitText={{ dumbbell: 'kg each', bodyweight: 'added kg' }[exercise.snapshot.equipment] ?? 'kg'} value={set.weight} hint={suggestion?.weight} step={step} min={0} max={2000} inputRef={weightRef} onChange={value => edit('weight', value)}/>
       <Stepper label="Reps" unit="reps" value={set.reps} hint={suggestion?.reps} step={1} min={1} max={1000} integer inputRef={repsRef} onChange={value => edit('reps', value)}/>
     </div>
     <div className="rir-picker" role="group" aria-label="Reps in reserve (optional)">
@@ -84,7 +85,6 @@ export default function SetLogger({ target, suggestion, onChange, onLog, onDelet
     </div>
     {problem && <p className="field-error" id={statusId} role="alert">{problem}</p>}
     <div className="set-logger-actions">
-      <button type="button" className="button icon-button" aria-label={`Delete ${position.toLowerCase()} of ${exercise.snapshot.name}`} onClick={() => { haptic('warning'); onDelete(); }}><Trash2 size={20} aria-hidden="true"/></button>
       {logged
         ? <button type="button" className="button primary log-button" onClick={() => { haptic('selection'); onDone(); }}>Done editing</button>
         : <button type="button" className="button primary log-button" aria-describedby={problem ? statusId : undefined} onClick={log}>Log set{resolved.weight != null && resolved.reps != null ? <span className="log-summary">{` · ${round(resolved.weight)} kg × ${resolved.reps}`}</span> : null}</button>}

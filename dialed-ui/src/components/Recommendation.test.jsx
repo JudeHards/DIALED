@@ -17,10 +17,12 @@ describe('collapsible recommendations', () => {
     const previous = { ...workout, id: crypto.randomUUID(), status: 'completed', completedAt: '2026-10-12T10:00:00.000Z', exercises: [{ ...exercise, sets: exercise.sets.map(set => ({ ...set, weight: 40, reps: 10, completed: true })) }] };
     mocks.training = { rows: [{ state: 'synced', workout: previous }], online: false, api: {} };
     const onApply = vi.fn();
-    render(<Recommendation workout={workout} exercise={exercise} onApply={onApply}/>);
-    const summary = screen.getByText(/Weight suggestion/, { selector: 'summary' });
+    const { container } = render(<Recommendation workout={workout} exercise={exercise} onApply={onApply}/>);
+    // Collapsed, the suggestion is one chip; screen readers hear it as a weight suggestion.
+    const summary = container.querySelector('summary');
     const disclosure = summary.closest('details');
     expect(disclosure.open).toBe(false);
+    expect(summary.textContent).toMatch(/^Weight suggestion: /);
     expect(summary.textContent).toContain('40 kg');
     fireEvent.click(summary);
     expect(disclosure.open).toBe(true);

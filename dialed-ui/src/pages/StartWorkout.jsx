@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
+import { ChevronLeft, CloudAlert, CloudCheck, CloudUpload, Ellipsis, LoaderCircle } from 'lucide-react';
 import { TransitionLink as Link } from '../components/TransitionLink';
 import { useTransitionNavigate as useNavigate } from '../lib/transitions';
 import { workoutSchema } from '@dialed/shared';
@@ -13,6 +14,10 @@ import UndoToast from '../components/UndoToast';
 import Recommendation from '../components/Recommendation';
 import { useRestTimer } from '../lib/RestTimer.jsx';
 
+const formatKg = value => String(Math.round(value * 100) / 100);
+const equipmentNote = equipment => equipment === 'dumbbell' ? 'Log kg per dumbbell.' : equipment === 'bodyweight' ? 'Log added weight; use 0 kg for bodyweight.' : 'Log the total working weight in kg.';
+const saveIcons = { alert: CloudAlert, saving: LoaderCircle, synced: CloudCheck, waiting: CloudUpload };
+
 export default function StartWorkout() {
   const { id } = useParams();
   const navigate = useNavigate();
@@ -24,6 +29,9 @@ export default function StartWorkout() {
   const [pendingWrites, setPendingWrites] = useState(0);
   const [discarding, setDiscarding] = useState(false);
   const [selectedId, setSelectedId] = useState(null);
+  // Only one exercise is open at a time: the one being logged, unless another was tapped open.
+  const [openId, setOpenId] = useState(null);
+  const [toolsId, setToolsId] = useState(null);
   const [toast, setToast] = useState(null);
   const dismissToast = useCallback(() => setToast(null), []);
   const dock = useRef(null);
@@ -141,7 +149,18 @@ export default function StartWorkout() {
 
   function select(setId) {
     setSelectedId(setId);
+    setOpenId(null);
+    setToolsId(null);
     if (setId) requestAnimationFrame(() => document.querySelector(`[data-set-id="${setId}"]`)?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' }));
+  }
+
+  // Opening a collapsed exercise moves the dock to its next open set; a finished one just opens.
+  function openExercise(exercise) {
+    const next = exercise.sets.find(set => !isSetComplete(set));
+    if (next) { select(next.id); return; }
+    setOpenId(exercise.id);
+    setToolsId(null);
+    requestAnimationFrame(() => document.getElementById(`exercise-${exercise.id}`)?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' }));
   }
 
   function logSet(exerciseId, updated) {
@@ -242,29 +261,62 @@ export default function StartWorkout() {
   const target = allSets(workout).find(item => item.set.id === selectedId) ?? nextOpenSet(workout);
   const canComplete = !busy && row?.state !== 'conflict' && workout.exercises.some(exercise => exercise.sets.some(isSetComplete));
   const savedMessage = storageFailed.current ? 'Device save needs attention' : pendingWrites ? 'Saving to this device…' : row?.state === 'conflict' ? 'Saved on this device · review sync conflict' : row?.state === 'synced' ? 'Saved to your account' : 'Saved on this device · waiting to sync';
+  const saveState = storageFailed.current || row?.state === 'conflict' ? 'alert' : pendingWrites ? 'saving' : row?.state === 'synced' ? 'synced' : 'waiting';
+  const SaveIcon = saveIcons[saveState];
+  const expandedId = openId && workout.exercises.some(exercise => exercise.id === openId) ? openId : target?.exercise.id ?? null;
   return <>
-    <div className="page-heading session-heading"><div className="eyebrow">SHOW UP. PUT IN THE WORK.</div><h1>Workout in progress</h1><p role="status" aria-live="polite">{savedMessage}</p></div>
-    <div className="session-progress" role="progressbar" aria-label="Working sets logged" aria-valuemin={0} aria-valuemax={Math.max(sets.length, 1)} aria-valuenow={completedSets} aria-valuetext={`${completedSets} of ${sets.length} working sets logged`}><span><strong>{completedSets}</strong> / {sets.length} working sets</span><div className="progress-track"><div style={{ width: `${sets.length ? completedSets / sets.length * 100 : 0}%` }}/></div></div>
-    <label>Workout name<input autoComplete="off" enterKeyHint="done" value={workout.name} maxLength={120} disabled={busy} onChange={event => change(value => ({ ...value, name: event.target.value }))}/></label>
+    {/* Mid-workout this bar replaces the app header, so the sets stay on screen above the dock. */}
+    <div className="session-bar">
+      <Link className="session-back" to="/" aria-label="Back to overview"><ChevronLeft size={24} strokeWidth={2.2} aria-hidden="true"/></Link>
+      <input className="session-name" aria-label="Workout name" autoComplete="off" enterKeyHint="done" value={workout.name} maxLength={120} disabled={busy}
+        onChange={event => change(value => ({ ...value, name: event.target.value }))} onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur(); }}/>
+      <span className="session-count" role="progressbar" aria-label="Working sets logged" aria-valuemin={0} aria-valuemax={Math.max(sets.length, 1)} aria-valuenow={completedSets} aria-valuetext={`${completedSets} of ${sets.length} working sets logged`}><strong>{completedSets}</strong>/{sets.length}</span>
+      <span className={`session-saved ${saveState}`} role="status" aria-live="polite" title={savedMessage}><SaveIcon size={18} strokeWidth={2} aria-hidden="true"/><span className="sr-only">{savedMessage}</span></span>
+      <div className="session-bar-track" aria-hidden="true"><div style={{ width: `${sets.length ? completedSets / sets.length * 100 : 0}%` }}/></div>
+    </div>
     {(error || row?.error) && <div className="notice error" role="alert"><p>{error || row.error}</p><button className="text-button" onClick={() => downloadJson(current.current, 'dialed-draft.json')}>Download local draft</button></div>}
     {row?.state === 'conflict' && <div className="notice"><p>This workout changed on another device. Use the account version or keep this draft as a separate workout. A backup of this device’s version is available in Settings.</p><div className="row wrap"><button className="button" disabled={busy} onClick={() => resolve(false)}>Use account version</button><button className="button" disabled={busy} onClick={() => resolve(true)}>Keep as separate workout</button></div></div>}
     <fieldset className="session-fields" disabled={busy}><legend className="sr-only">Workout exercises and sets</legend>
-      <div className="stack section-gap">{workout.exercises.map((exercise, index) => {
-        return <section className="panel exercise-card" key={exercise.id}>
-        <div className="row between"><span className="eyebrow">EXERCISE {String(index + 1).padStart(2, '0')}</span><button className="text-button" aria-label={`Remove ${exercise.snapshot.name}`} onClick={() => removeExercise(exercise.id)}>Remove</button></div>
-        <h2>{exercise.snapshot.name}</h2><MuscleLabels exercise={exercise.snapshot}/>
-        <p className="muted small-text">{exercise.snapshot.equipment === 'dumbbell' ? 'Log kg per dumbbell.' : exercise.snapshot.equipment === 'bodyweight' ? 'Log added weight; use 0 kg for bodyweight.' : 'Log the total working weight in kg.'}</p>
-        <details className="targets"><summary>{exercise.prescription.workingSets ?? '—'} working {exercise.prescription.workingSets === 1 ? 'set' : 'sets'} · {exercise.prescription.repMin ?? '—'}–{exercise.prescription.repMax ?? '—'} reps · Edit targets</summary><PrescriptionEditor value={exercise.prescription} onChange={prescription => changeExercise(exercise.id, value => ({ ...value, prescription }))}/><p className="muted small-text">Changing targets keeps your logged sets. Add or remove sets below.</p></details>
-        <Recommendation workout={{ ...workout, version: row?.serverVersion ?? workout.version }} synced={row?.state === 'synced' && !pendingWrites} exercise={exercise} onApply={weight => changeExercise(exercise.id, value => ({ ...value, sets: value.sets.map(set => !isSetComplete(set) && !set.warmup && set.weight === null ? { ...set, weight } : set) }))}/>
-        <p className="muted small-text" id={`rir-help-${exercise.id}`}>RIR is optional: how many more reps you could have done.</p>
-        <p className="muted small-text set-entry-help">{suggestions[exercise.id].some(Boolean) ? 'Faint values are from last time. ' : ''}Tap a set to edit it. Swipe left to delete.</p>
-        <ol className="set-list" aria-label={`${exercise.snapshot.name} sets`}>{exercise.sets.map((set, setIndex) => <SetRow key={set.id} set={set} index={setIndex} suggestion={suggestions[exercise.id][setIndex]} selected={target?.set.id === set.id} onSelect={() => select(set.id)} onDelete={() => deleteSet(exercise.id, set.id)}/>)}</ol>
-        <button className="button dashed wide" disabled={exercise.sets.length >= 50} onClick={() => addSet(exercise.id)}>+ Add set</button>
-        {!rest.prefs.autoStart && <button type="button" className="text-button" onClick={() => rest.start({ ...exercise, workoutId: workout.id })}>Start rest timer</button>}
-      </section>; })}</div>
+      <div className="session-exercises">{workout.exercises.map(exercise => {
+        const name = exercise.snapshot.name;
+        const working = exercise.sets.filter(set => !set.warmup);
+        const logged = working.filter(isSetComplete);
+        const { workingSets, repMin, repMax } = exercise.prescription;
+        const targetText = `${workingSets ?? '—'} × ${repMin ?? '—'}–${repMax ?? '—'} reps`;
+        if (exercise.id !== expandedId) return <section className="panel exercise-card collapsed" key={exercise.id} id={`exercise-${exercise.id}`}>
+          <button type="button" className="exercise-summary" aria-expanded="false" onClick={() => openExercise(exercise)}>
+            <span className="exercise-summary-name">{name}</span>
+            <span className="exercise-summary-detail">{logged.length ? logged.map(set => `${formatKg(set.weight)} × ${set.reps}`).join(' · ') : targetText}</span>
+            <span className={`exercise-summary-count${working.length > 0 && logged.length === working.length ? ' complete' : ''}`}><span aria-hidden="true">{logged.length}/{working.length}</span><span className="sr-only">, {logged.length} of {working.length} sets logged</span></span>
+          </button>
+        </section>;
+        const toolsOpen = toolsId === exercise.id;
+        return <section className="panel exercise-card" key={exercise.id} id={`exercise-${exercise.id}`} aria-labelledby={`exercise-name-${exercise.id}`}>
+          <div className="exercise-head"><h2 id={`exercise-name-${exercise.id}`}>{name}</h2>
+            <button type="button" className="exercise-options" aria-label={`Options for ${name}`} aria-expanded={toolsOpen} aria-controls={`exercise-tools-${exercise.id}`} onClick={() => setToolsId(toolsOpen ? null : exercise.id)}><Ellipsis size={20} aria-hidden="true"/></button></div>
+          <div className="exercise-meta"><span className="meta-chip"><span className="sr-only">Target: </span>{targetText}</span>
+            <Recommendation workout={{ ...workout, version: row?.serverVersion ?? workout.version }} synced={row?.state === 'synced' && !pendingWrites} exercise={exercise} onApply={weight => changeExercise(exercise.id, value => ({ ...value, sets: value.sets.map(set => !isSetComplete(set) && !set.warmup && set.weight === null ? { ...set, weight } : set) }))}/></div>
+          {toolsOpen && <div className="exercise-tools" id={`exercise-tools-${exercise.id}`}>
+            <MuscleLabels exercise={exercise.snapshot}/>
+            <p className="muted small-text">{equipmentNote(exercise.snapshot.equipment)}</p>
+            <p className="tools-label">Targets</p>
+            <PrescriptionEditor value={exercise.prescription} onChange={prescription => changeExercise(exercise.id, value => ({ ...value, prescription }))}/>
+            <p className="muted small-text">Changing targets keeps your logged sets. Add or remove sets below.</p>
+            <button type="button" className="text-button danger-text" aria-label={`Remove ${name}`} onClick={() => removeExercise(exercise.id)}>Remove exercise</button>
+          </div>}
+          <ol className="set-list" aria-label={`${name} sets`}>{exercise.sets.map((set, setIndex) => <SetRow key={set.id} set={set} index={setIndex} suggestion={suggestions[exercise.id][setIndex]} selected={target?.set.id === set.id} onSelect={() => select(set.id)} onDelete={() => deleteSet(exercise.id, set.id)}/>)}</ol>
+          <button type="button" className="add-set" disabled={exercise.sets.length >= 50} onClick={() => addSet(exercise.id)}>+ Add set</button>
+          {!rest.prefs.autoStart && <button type="button" className="text-button" onClick={() => rest.start({ ...exercise, workoutId: workout.id })}>Start rest timer</button>}
+        </section>; })}</div>
       {!workout.exercises.length && <div className="empty"><span className="empty-symbol" aria-hidden="true">＋</span><h2>A fresh start</h2><p>Add your first exercise, or start from a saved routine.</p><Link className="text-button" to="/routines">Browse your routines →</Link></div>}
-      <div className="stack section-gap"><button className="button dashed wide" disabled={workout.exercises.length >= 50} onClick={() => setPicker(true)}>+ Add exercise</button><p className="muted small-text">Warm-up sets are saved, but don’t count toward muscle summaries or weight suggestions.</p></div>
+      <button className="button dashed wide session-add-exercise" disabled={workout.exercises.length >= 50} onClick={() => setPicker(true)}>+ Add exercise</button>
     </fieldset>
+    <details className="session-tips"><summary>Logging tips</summary><ul>
+      <li>Tap a set to edit it in the panel below. Swipe a set left to delete it.</li>
+      <li>Faint numbers are from last time. Log set uses them unless you change them.</li>
+      <li>RIR (reps in reserve) is optional: how many more reps you could have done.</li>
+      <li>Warm-up sets are saved, but don’t count toward muscle summaries or weight suggestions.</li>
+    </ul></details>
     <div className="session-finish"><span className="muted small-text">{completedSets ? `${completedSets} working set${completedSets === 1 ? '' : 's'} logged. Finish when you’re ready.` : 'Adjust weight and reps below, then press Log set.'}</span><button className="button primary wide" disabled={!canComplete} onClick={complete}>{busy ? 'Saving workout…' : 'Complete workout ✓'}</button>
       {row?.state !== 'conflict' && (discarding
         ? <div className="notice"><p>Discard this workout? {hasEnteredSets(workout) ? 'The sets you’ve entered will be deleted.' : 'Nothing has been entered yet.'}</p><div className="row wrap"><button className="button" disabled={busy} onClick={discard}>Discard workout</button><button className="text-button" disabled={busy} onClick={() => setDiscarding(false)}>Keep workout</button></div></div>

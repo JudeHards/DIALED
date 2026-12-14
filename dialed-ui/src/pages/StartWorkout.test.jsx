@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { StrictMode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor, act } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, act, within } from '@testing-library/react';
 import { exercises } from '@dialed/shared';
 
 const mocks = vi.hoisted(() => ({ startRest: vi.fn(), params: {}, navigate: vi.fn(), training: {}, draft: vi.fn(), drafts: vi.fn(), discardDraft: vi.fn(), saveDraft: vi.fn(), syncDrafts: vi.fn(), adoptCloudVersion: vi.fn() }));
@@ -190,11 +190,51 @@ describe('one-thumb set logging', () => {
     expect(screen.queryByText('Set 1 deleted')).toBeNull();
   });
 
-  it('removes an exercise with Undo instead of a confirmation', async () => {
+  it('removes an exercise from its options with Undo instead of a confirmation', async () => {
     render(<StartWorkout/>);
-    fireEvent.click(await screen.findByRole('button', { name: `Remove ${exercises[0].name}` }));
+    // Every set is logged, so the exercise starts collapsed: open it, then its options.
+    fireEvent.click(await screen.findByRole('button', { name: name => name.startsWith(exercises[0].name) }));
+    expect(screen.queryByRole('button', { name: `Remove ${exercises[0].name}` })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: `Options for ${exercises[0].name}` }));
+    fireEvent.click(screen.getByRole('button', { name: `Remove ${exercises[0].name}` }));
     await waitFor(() => expect(mocks.saveDraft.mock.calls.at(-1)[1].exercises).toHaveLength(0));
     fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
     await waitFor(() => expect(mocks.saveDraft.mock.calls.at(-1)[1].exercises).toHaveLength(1));
+  });
+});
+
+describe('compact session layout', () => {
+  function twoExercises() {
+    const workout = fixture();
+    workout.exercises.push({ ...structuredClone(workout.exercises[0]), id: crypto.randomUUID(), exerciseId: exercises[1].id, snapshot: exercises[1],
+      sets: [{ id: crypto.randomUUID(), weight: null, reps: null, rir: null, warmup: false, completed: false }] });
+    mocks.draft.mockResolvedValue({ workout });
+    return workout;
+  }
+
+  it('opens only the exercise being logged and shows the others as one-line summaries', async () => {
+    twoExercises();
+    render(<StartWorkout/>);
+    await screen.findByLabelText('Weight in kg');
+    // The first exercise is fully logged, so the dock targets the second, which is the open one.
+    expect(screen.getByRole('heading', { name: exercises[1].name })).toBeTruthy();
+    expect(screen.queryByRole('heading', { name: exercises[0].name })).toBeNull();
+    const summary = screen.getByRole('button', { name: name => name.startsWith(exercises[0].name) });
+    expect(summary.getAttribute('aria-expanded')).toBe('false');
+    expect(summary.textContent).toContain('40 × 10');
+    expect(summary.textContent).toContain('1 of 1 sets logged');
+  });
+
+  it('moves the dock to an exercise when its summary is tapped', async () => {
+    const workout = twoExercises();
+    workout.exercises[0].sets[0] = { ...workout.exercises[0].sets[0], weight: null, reps: null, completed: false };
+    render(<StartWorkout/>);
+    await screen.findByLabelText('Weight in kg');
+    const dock = screen.getByRole('region', { name: 'Set logging' });
+    expect(within(dock).getByText(exercises[0].name)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: name => name.startsWith(exercises[1].name) }));
+    expect(screen.getByRole('heading', { name: exercises[1].name })).toBeTruthy();
+    expect(within(dock).getByText(exercises[1].name)).toBeTruthy();
+    expect(mocks.saveDraft).not.toHaveBeenCalled();
   });
 });

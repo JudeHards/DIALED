@@ -26,10 +26,12 @@ export default function Recommendation({ workout, exercise, onApply, synced = tr
     } finally { setPending(value => value === signature ? null : value); }
   }
 
-  if (!decision) return <aside className="recommendation"><details className="recommendation-disclosure"><summary>Weight suggestion</summary><p>Check your targets above to see a suggested working weight.</p></details></aside>;
+  if (!decision) return <aside className="recommendation"><details className="recommendation-disclosure"><summary><span className="sr-only">Weight suggestion: </span><span className="recommendation-chip muted-chip">No suggestion</span><span className="recommendation-why" aria-hidden="true">Why?</span></summary><div className="recommendation-content"><p>Check this exercise’s targets in its options to see a suggested working weight.</p></div></details></aside>;
   const actionLabel = { baseline: 'Starting point', hold: 'Keep weight', increase: 'Increase', decrease: 'Reduce', unsupported: 'Choose weight' }[decision.action];
+  const arrow = { increase: ' ↑', decrease: ' ↓' }[decision.action] ?? '';
+  // Collapsed, the suggestion is one chip beside the targets; "Why?" opens the reasoning.
   return <aside className="recommendation" aria-label={`Weight suggestion for ${exercise.snapshot.name}`}>
-    <details className="recommendation-disclosure"><summary>Weight suggestion{decision.proposedKg !== null && <strong> · {decision.proposedKg} kg</strong>}<span className="recommendation-action">{actionLabel}</span></summary>
+    <details className="recommendation-disclosure"><summary><span className="sr-only">Weight suggestion: {actionLabel}{decision.proposedKg !== null ? `, ${decision.proposedKg} kg` : ''}. </span><span className="recommendation-chip" aria-hidden="true">{decision.proposedKg !== null ? `Next ${decision.proposedKg} kg${arrow}` : actionLabel}</span><span className="recommendation-why" aria-hidden="true">Why?</span></summary>
     <div className="recommendation-content">
     <div className="row between wrap"><strong>{decision.proposedKg === null ? decision.action === 'unsupported' ? 'Choose your working weight' : 'Find your starting weight' : `${decision.proposedKg} kg`}</strong>{decision.proposedKg !== null && <button type="button" className="button small" disabled={!canApply} onClick={() => onApply(decision.proposedKg)}>{canApply ? 'Fill empty weights' : 'Weights already entered'}</button>}</div>
     <p aria-live="polite">{explanation?.explanation ?? decision.reason}</p>
