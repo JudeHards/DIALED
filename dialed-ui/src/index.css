@@ -2989,6 +2989,10 @@ section.panel.exercise-card .set-list {
   background: #111c22;
 }
 
+/* Stretch a last, lone cell so no empty grid gap shows through. */
+.run-stats > div:last-child:nth-child(3n+1) { grid-column: 1 / -1; }
+.run-stats > div:last-child:nth-child(3n+2) { grid-column: span 2; }
+
 .run-stats dt {
   font-size: .6875rem;
   letter-spacing: .08em;
@@ -3044,11 +3048,6 @@ section.panel.exercise-card .set-list {
 
 .route-key.start { background: #c5f36b; margin-left: 0; }
 .route-key.end { background: #ff8a65; }
-
-.run-notes {
-  white-space: pre-wrap;
-  font-size: .875rem;
-}
 
 .run-form-pair {
   display: grid;
@@ -3121,5 +3120,7 @@ section.panel.exercise-card .set-list {
 
 @media (max-width:380px) {
   .run-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .run-stats > div:last-child:nth-child(n) { grid-column: auto; }
+  .run-stats > div:last-child:nth-child(odd) { grid-column: 1 / -1; }
   .segmented button { padding: 0 10px; }
 }

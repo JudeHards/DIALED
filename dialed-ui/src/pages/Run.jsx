@@ -147,7 +147,6 @@ export default function Run() {
     <dl className="run-stats">{stats.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
     {run.routePolyline && <RouteMap polyline={run.routePolyline} label={`Route shape of ${run.name}`}/>}
     {run.source === 'strava' && <p className="strava-attribution"><a href={stravaActivityUrl(run.stravaActivityId)} target="_blank" rel="noopener noreferrer" className="strava-link">View on Strava</a><span className="muted small-text">Powered by Strava</span></p>}
-    {run.notes && <p className="panel run-notes">{run.notes}</p>}
     <div className="section-gap"><RunForm key={run.id} run={run}/></div>
     {run.source === 'manual' && <div className="section-gap"><DeleteRun run={run}/></div>}
     {run.source === 'strava' && <p className="muted small-text section-gap">Distance, time, heart rate and the name come from Strava and update when they change there within a week of the run. Delete or edit those on Strava.</p>}
