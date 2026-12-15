@@ -4,7 +4,8 @@ import { randomUUID } from 'node:crypto';
 import { createApp } from '../src/app';
 import { HttpError, type Repository } from '../src/services/repository';
 import { Explanations } from '../src/services/explanations';
-import { bench, routine, userA, userB, workout } from './fixtures';
+import { Strava } from '../src/services/strava';
+import { bench, routine, run, userA, userB, workout } from './fixtures';
 import { exercises, muscles, type Workout } from '@dialed/shared';
 
 function repository(): Repository {
@@ -14,8 +15,13 @@ function repository(): Repository {
     workouts: vi.fn(async () => []), workout: vi.fn(async () => workout()),
     saveWorkout: vi.fn(async doc => ({ ...doc, version: doc.version + 1 })), deleteWorkout: vi.fn(async () => undefined),
     profile: vi.fn(async () => ({ timezone: 'Europe/Dublin' })), saveProfile: vi.fn(async timezone => ({ timezone })),
+    runs: vi.fn(async () => []), runsEtag: vi.fn(async () => '0.0'), run: vi.fn(async () => run()),
+    saveRun: vi.fn(async doc => ({ ...doc, version: doc.version + 1 })), deleteRun: vi.fn(async () => undefined),
+    stravaConnection: vi.fn(async () => null), linkStrava: vi.fn(async () => undefined), updateStravaTokens: vi.fn(async () => undefined),
+    markStravaReconnect: vi.fn(async () => undefined), importStravaRuns: vi.fn(async () => 0), disconnectStrava: vi.fn(async () => 0),
   };
 }
+const stravaConfig = { clientId: '4242', clientSecret: 'shh-secret', redirectUri: 'https://dialed.example/api/strava/callback' };
 describe('HTTP authentication, validation and route wiring', () => {
   let repo: Repository;
   let otherRepo: Repository;
@@ -26,14 +32,16 @@ describe('HTTP authentication, validation and route wiring', () => {
       if (token === 'alice') return { userId: userA, repo };
       if (token === 'bob') return { userId: userB, repo: otherRepo };
       throw new HttpError(401, 'Please sign in again. Your draft is saved on this device.');
-    }, explanations: new Explanations() });
+    }, explanations: new Explanations(), strava: new Strava(stravaConfig, vi.fn(async () => new Response(JSON.stringify({
+      access_token: 'access', refresh_token: 'refresh', expires_at: 1_900_000_000, athlete: { id: 9001, firstname: 'Jude', lastname: null },
+    }))) as unknown as typeof fetch) });
   });
   const auth = { Authorization: 'Bearer alice' };
   const payload = (doc = workout()) => ({ workout: doc, expectedVersion: doc.version, mutationId: randomUUID() });
 
   it('health is public while catalogue, sessions, profiles and summaries require a valid token', async () => {
     expect((await request(app).get('/health')).status).toBe(200);
-    for (const path of ['/api/exercises', '/api/workouts', '/api/routines', '/api/profile', '/api/summary/weekly']) {
+    for (const path of ['/api/exercises', '/api/workouts', '/api/routines', '/api/profile', '/api/summary/weekly', '/api/runs', '/api/strava/status']) {
       expect((await request(app).get(path)).status).toBe(401);
       expect((await request(app).get(path).set('Authorization', 'Bearer expired')).status).toBe(401);
     }
@@ -188,5 +196,69 @@ describe('HTTP authentication, validation and route wiring', () => {
     expect(result.body.counts.find((count: { muscle: string }) => count.muscle === 'chest')).toMatchObject({ primarySets: 6 });
     expect(result.body.partCounts.find((count: { part: string }) => count.part === 'pectoralis_clavicular')).toMatchObject({ primarySets: 3, biasedSets: 3 });
     expect(result.body.unmappedSets).toBe(3);
+  });
+  it('saves runs with matching IDs and versions only, and returns conflicts for recovery', async () => {
+    const draft = run(); const body = { run: draft, expectedVersion: 0, mutationId: randomUUID() };
+    const saved = await request(app).put(`/api/runs/${draft.id}`).set(auth).send(body);
+    expect(saved.status).toBe(200); expect(saved.body).toEqual({ ...draft, version: 1 });
+    expect(repo.saveRun).toHaveBeenCalledWith(draft, 0, body.mutationId);
+    for (const bad of [{ ...body, expectedVersion: 2 }, { ...body, run: { ...draft, rpe: 11 } }, { ...body, run: { ...draft, source: 'strava' } }, { ...body, userId: userB }]) {
+      expect((await request(app).put(`/api/runs/${draft.id}`).set(auth).send(bad)).status).toBe(400);
+    }
+    expect((await request(app).put(`/api/runs/${randomUUID()}`).set(auth).send(body)).status).toBe(400);
+    expect(repo.saveRun).toHaveBeenCalledOnce();
+    vi.mocked(repo.saveRun).mockRejectedValueOnce(new HttpError(409, 'Run changed on another device'));
+    expect((await request(app).put(`/api/runs/${draft.id}`).set(auth).send(body)).status).toBe(409);
+    expect((await request(app).put(`/api/runs/${draft.id}`).send(body)).status).toBe(401);
+    expect((await request(app).delete(`/api/runs/${draft.id}`).set(auth).send({ expectedVersion: 1 })).status).toBe(204);
+    expect(repo.deleteRun).toHaveBeenCalledWith(draft.id, 1);
+  });
+
+  it('skips re-sending an unchanged run list and adds running totals to the weekly summary', async () => {
+    const recent = run({ startedAt: new Date().toISOString(), distanceM: 7500, movingTimeS: 2400 });
+    vi.mocked(repo.runs).mockResolvedValue([recent]); vi.mocked(repo.runsEtag).mockResolvedValue('1.123');
+    const first = await request(app).get('/api/runs').set(auth);
+    expect(first.body).toEqual({ etag: '1.123', runs: [recent] });
+    const again = await request(app).get('/api/runs?etag=1.123').set(auth);
+    expect(again.body).toEqual({ etag: '1.123', unchanged: true });
+    expect(repo.runs).toHaveBeenCalledOnce();
+    const summary = await request(app).get('/api/summary/weekly').set(auth);
+    expect(summary.body.runs).toMatchObject({ distanceM: 7500, movingTimeS: 2400, count: 1, timezone: 'Europe/Dublin' });
+    expect(summary.body.totalWorkingSets).toBe(0);
+  });
+
+  it('connects Strava through a public callback that the signed-in account then claims', async () => {
+    const authorize = await request(app).post('/api/strava/authorize').set(auth);
+    expect(authorize.status).toBe(200);
+    const state = new URL(authorize.body.url).searchParams.get('state');
+    expect((await request(app).post('/api/strava/authorize')).status).toBe(401);
+    const callback = await request(app).get('/api/strava/callback').query({ code: 'abc', scope: 'read,activity:read_all', state });
+    expect(callback.status).toBe(200);
+    expect(callback.headers['content-type']).toContain('text/html');
+    expect(callback.headers['cache-control']).toBe('no-store');
+    expect(callback.text).toContain('Strava connected');
+    expect(callback.text).toContain('/settings?strava=connected');
+    expect((await request(app).post('/api/strava/finish').set('Authorization', 'Bearer bob')).body.linked).toBe(false);
+    const finished = await request(app).post('/api/strava/finish').set(auth);
+    expect(finished.body.linked).toBe(true);
+    expect(repo.linkStrava).toHaveBeenCalledWith(expect.objectContaining({ athleteId: '9001', athleteName: 'Jude' }));
+    expect(otherRepo.linkStrava).not.toHaveBeenCalled();
+  });
+
+  it('escapes callback messages and reports failed authorisations', async () => {
+    const failed = await request(app).get('/api/strava/callback').query({ state: '<script>alert(1)</script>', code: 'x' });
+    expect(failed.status).toBe(400);
+    expect(failed.text).toContain('Strava not connected');
+    expect(failed.text).not.toContain('<script>');
+  });
+
+  it('validates sync requests and disconnects through the account context', async () => {
+    expect((await request(app).post('/api/strava/sync').set(auth).send({ force: 'yes' })).status).toBe(400);
+    const sync = await request(app).post('/api/strava/sync').set(auth).send({ force: true });
+    expect(sync.body).toMatchObject({ configured: true, connected: false });
+    expect((await request(app).post('/api/strava/sync').set(auth)).status).toBe(200);
+    vi.mocked(repo.disconnectStrava).mockResolvedValue(4);
+    expect((await request(app).delete('/api/strava').set(auth)).body).toEqual({ removedRuns: 4 });
+    expect(otherRepo.disconnectStrava).not.toHaveBeenCalled();
   });
 });

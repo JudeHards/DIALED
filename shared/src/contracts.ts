@@ -85,15 +85,41 @@ export const workoutSchema = z.object({
   const ids = v.exercises.flatMap(e => [e.id, ...e.sets.map(s => s.id)]);
   if (new Set(ids).size !== ids.length) ctx.addIssue({ code: 'custom', message: 'Exercise and set IDs must be unique' });
 });
+// Runs are standalone records: they never count toward sets, muscles or load
+// recommendations. Strava-sourced fields are refreshed on every import; the
+// run type, effort and notes belong to Dialed and are never overwritten.
+export const runTypes = ['easy', 'tempo', 'intervals', 'long', 'race', 'recovery'] as const;
+const heartRate = z.number().int().min(20).max(260).nullable().default(null);
+export const runSchema = z.object({
+  ...metadata,
+  source: z.enum(['manual', 'strava']),
+  // Strava activity IDs exceed 32 bits; keep them as decimal strings end to end.
+  stravaActivityId: z.string().regex(/^[1-9]\d{0,18}$/).nullable().default(null),
+  startedAt: z.string().datetime(),
+  // Metres and seconds, as Strava reports them. Indoor runs can record no distance.
+  distanceM: z.number().finite().min(0).max(1_000_000),
+  movingTimeS: z.number().int().min(1).max(604_800),
+  elapsedTimeS: z.number().int().min(1).max(604_800).nullable().default(null),
+  elevationGainM: z.number().finite().min(0).max(20_000).nullable().default(null),
+  avgHeartRate: heartRate, maxHeartRate: heartRate,
+  indoor: z.boolean().default(false),
+  routePolyline: z.string().min(1).max(100_000).nullable().default(null),
+  runType: z.enum(runTypes).nullable().default(null),
+  rpe: z.number().int().min(1).max(10).nullable().default(null),
+  notes: z.string().trim().min(1).max(1000).nullable().default(null),
+}).strict().refine(v => (v.source === 'strava') === (v.stravaActivityId !== null), { message: 'Only Strava runs carry a Strava activity ID', path: ['stravaActivityId'] });
 export const mutationSchema = z.object({ mutationId: z.string().uuid(), expectedVersion: z.number().int().min(0) });
 export const saveWorkoutSchema = mutationSchema.extend({ workout: workoutSchema }).strict();
 export const saveRoutineSchema = mutationSchema.extend({ routine: routineSchema }).strict();
+export const saveRunSchema = mutationSchema.extend({ run: runSchema }).strict();
 export const profileSchema = z.object({ timezone: z.string().refine(v => { try { new Intl.DateTimeFormat('en', { timeZone: v }); return true; } catch { return false; } }, 'Invalid timezone') }).strict();
 export type Prescription = z.infer<typeof prescriptionSchema>;
 export type ExerciseSet = z.infer<typeof setSchema>;
 export type SessionExercise = z.infer<typeof sessionExerciseSchema>;
 export type Routine = z.infer<typeof routineSchema>;
 export type Workout = z.infer<typeof workoutSchema>;
+export type Run = z.infer<typeof runSchema>;
+export type RunType = typeof runTypes[number];
 export type Recommendation = {
   action: 'increase' | 'decrease' | 'hold' | 'baseline' | 'unsupported';
   proposedKg: number | null; previousKg: number | null; sourceSessionIds: string[]; reason: string;

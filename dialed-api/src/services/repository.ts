@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { catalogSchema, routineSchema, workoutSchema, type CatalogExercise, type Routine, type Workout } from '@dialed/shared';
+import { z } from 'zod';
+import { catalogSchema, routineSchema, runSchema, workoutSchema, type CatalogExercise, type Routine, type Run, type Workout } from '@dialed/shared';
 
 export class HttpError extends Error {
   constructor(public status: number, message: string) { super(message); }
@@ -8,7 +9,7 @@ export function dbError(error: { code?: string; message: string } | null) {
   if (!error) return;
   if ((error.code === '40001' || error.code === 'PT409')) throw new HttpError(409, error.message);
   if (error.code === '42501' || error.code === 'PGRST116') throw new HttpError(404, 'Record not found');
-  if (error.code?.startsWith('22') || error.code?.startsWith('23')) throw new HttpError(400, 'Invalid workout or routine data');
+  if (error.code?.startsWith('22') || error.code?.startsWith('23')) throw new HttpError(400, 'Invalid workout, routine or run data');
   throw new HttpError(503, 'Storage is temporarily unavailable. Your draft is kept on this device.');
 }
 export interface Repository {
@@ -23,6 +24,39 @@ export interface Repository {
   deleteWorkout(id: string, version: number): Promise<void>;
   profile(): Promise<{ timezone: string } | null>;
   saveProfile(timezone: string): Promise<{ timezone: string }>;
+  runs(): Promise<Run[]>;
+  // A cheap change marker so clients can skip re-downloading an unchanged run list.
+  runsEtag(): Promise<string>;
+  run(id: string): Promise<Run>;
+  saveRun(doc: Run, version: number, mutationId: string): Promise<Run>;
+  deleteRun(id: string, version: number): Promise<void>;
+  stravaConnection(): Promise<StravaConnection | null>;
+  linkStrava(link: StravaLink): Promise<void>;
+  updateStravaTokens(tokens: StravaTokens): Promise<void>;
+  markStravaReconnect(): Promise<void>;
+  importStravaRuns(batch: StravaImportBatch): Promise<number>;
+  disconnectStrava(): Promise<number>;
+}
+const timestamp = z.string().datetime();
+export const stravaConnectionSchema = z.object({
+  athleteId: z.string(), athleteName: z.string().nullable(), accessToken: z.string(), refreshToken: z.string(), expiresAt: timestamp, scope: z.string(),
+  newestStart: timestamp.nullable(), backfillBefore: timestamp.nullable(), lastSyncedAt: timestamp.nullable(), connectedAt: timestamp, needsReconnect: z.boolean(),
+});
+export type StravaConnection = z.infer<typeof stravaConnectionSchema>;
+export type StravaTokens = { accessToken: string; refreshToken: string; expiresAt: string };
+export type StravaLink = StravaTokens & { athleteId: string; athleteName: string | null; scope: string };
+// Strava-sourced run fields, as import_strava_runs stores them.
+export type StravaImportRun = Pick<Run, 'name' | 'startedAt' | 'distanceM' | 'movingTimeS' | 'elapsedTimeS' | 'elevationGainM' | 'avgHeartRate' | 'maxHeartRate' | 'indoor' | 'routePolyline' | 'runType'> & { stravaActivityId: string };
+export type StravaImportBatch = { runs: StravaImportRun[]; forwardAfter?: string | null; newestStart?: string | null; backfillBefore: string | null };
+type RunRow = { id: string; name: string; version: number; source: string; strava_activity_id: string | null; started_at: string; distance_m: number; moving_time_s: number;
+  elapsed_time_s: number | null; elevation_gain_m: number | null; avg_heart_rate: number | null; max_heart_rate: number | null; indoor: boolean; route_polyline: string | null;
+  run_type: string | null; rpe: number | null; notes: string | null };
+const runColumns = 'id,name,version,source,strava_activity_id::text,started_at,distance_m,moving_time_s,elapsed_time_s,elevation_gain_m,avg_heart_rate,max_heart_rate,indoor,route_polyline,run_type,rpe,notes';
+function runFromRow(row: RunRow): Run {
+  return runSchema.parse({ id: row.id, name: row.name, version: row.version, source: row.source, stravaActivityId: row.strava_activity_id,
+    startedAt: new Date(row.started_at).toISOString(), distanceM: Number(row.distance_m), movingTimeS: row.moving_time_s, elapsedTimeS: row.elapsed_time_s,
+    elevationGainM: row.elevation_gain_m === null ? null : Number(row.elevation_gain_m), avgHeartRate: row.avg_heart_rate, maxHeartRate: row.max_heart_rate,
+    indoor: row.indoor, routePolyline: row.route_polyline, runType: row.run_type, rpe: row.rpe, notes: row.notes });
 }
 export class SupabaseRepository implements Repository {
   constructor(private db: SupabaseClient, private userId: string) {}
@@ -80,5 +114,52 @@ export class SupabaseRepository implements Repository {
   }
   async saveProfile(timezone: string) {
     const { error } = await this.db.from('profiles').upsert({ user_id: this.userId, timezone }); dbError(error); return { timezone };
+  }
+  async runs() {
+    const result: Run[] = [];
+    for (let offset = 0; ; offset += 500) {
+      const { data, error } = await this.db.from('runs').select(runColumns).order('started_at', { ascending: false }).order('id').range(offset, offset + 499); dbError(error);
+      for (const row of (data ?? []) as unknown as RunRow[]) result.push(runFromRow(row));
+      if (!data || data.length < 500) return result;
+    }
+  }
+  async runsEtag() {
+    // Every write bumps updated_at and deletions change the count.
+    const { data, count, error } = await this.db.from('runs').select('updated_at', { count: 'exact' }).order('updated_at', { ascending: false }).limit(1); dbError(error);
+    return `${count ?? 0}.${data?.[0] ? new Date(data[0].updated_at).getTime() : 0}`;
+  }
+  async run(id: string) {
+    const { data, error } = await this.db.rpc('run_document', { p_id: id }); dbError(error);
+    if (!data) throw new HttpError(404, 'Run not found');
+    return runSchema.parse(data);
+  }
+  async saveRun(doc: Run, version: number, mutationId: string) {
+    const { data, error } = await this.db.rpc('save_run', { p_document: doc, p_expected_version: version, p_mutation_id: mutationId }); dbError(error);
+    return runSchema.parse(data);
+  }
+  async deleteRun(id: string, version: number) {
+    const { error } = await this.db.rpc('delete_run', { p_id: id, p_expected_version: version }); dbError(error);
+  }
+  async stravaConnection() {
+    const { data, error } = await this.db.rpc('strava_connection'); dbError(error);
+    return data ? stravaConnectionSchema.parse(data) : null;
+  }
+  async linkStrava(link: StravaLink) {
+    const { error } = await this.db.rpc('link_strava', { p_athlete_id: link.athleteId, p_athlete_name: link.athleteName, p_access_token: link.accessToken,
+      p_refresh_token: link.refreshToken, p_expires_at: link.expiresAt, p_scope: link.scope }); dbError(error);
+  }
+  async updateStravaTokens(tokens: StravaTokens) {
+    const { error } = await this.db.rpc('update_strava_tokens', { p_access_token: tokens.accessToken, p_refresh_token: tokens.refreshToken, p_expires_at: tokens.expiresAt }); dbError(error);
+  }
+  async markStravaReconnect() {
+    const { error } = await this.db.rpc('mark_strava_reconnect'); dbError(error);
+  }
+  async importStravaRuns(batch: StravaImportBatch) {
+    const { data, error } = await this.db.rpc('import_strava_runs', { p_batch: batch }); dbError(error);
+    return Number(data ?? 0);
+  }
+  async disconnectStrava() {
+    const { data, error } = await this.db.rpc('disconnect_strava'); dbError(error);
+    return Number(data ?? 0);
   }
 }
