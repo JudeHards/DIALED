@@ -9,6 +9,8 @@ export function dbError(error: { code?: string; message: string } | null) {
   if (!error) return;
   if ((error.code === '40001' || error.code === 'PT409')) throw new HttpError(409, error.message);
   if (error.code === '42501' || error.code === 'PGRST116') throw new HttpError(404, 'Record not found');
+  // Missing function or table: the code was deployed before its migration was applied.
+  if (['PGRST202', 'PGRST205', '42883', '42P01'].includes(error.code ?? '')) throw new HttpError(501, 'This feature needs the latest database migration. Apply the newest file in supabase/migrations.');
   if (error.code?.startsWith('22') || error.code?.startsWith('23')) throw new HttpError(400, 'Invalid workout, routine or run data');
   throw new HttpError(503, 'Storage is temporarily unavailable. Your draft is kept on this device.');
 }
