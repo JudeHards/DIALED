@@ -90,6 +90,15 @@ export const workoutSchema = z.object({
 // run type, effort and notes belong to Dialed and are never overwritten.
 export const runTypes = ['easy', 'tempo', 'intervals', 'long', 'race', 'recovery'] as const;
 const heartRate = z.number().int().min(20).max(260).nullable().default(null);
+// One lap of a Strava run, in order. An Apple Watch interval workout reaches
+// Strava with each work and recovery interval as its own lap.
+export const maxLaps = 300;
+export const lapSchema = z.object({
+  distanceM: z.number().finite().min(0).max(1_000_000),
+  movingTimeS: z.number().int().min(0).max(604_800),
+  elapsedTimeS: z.number().int().min(0).max(604_800),
+  avgHeartRate: heartRate, maxHeartRate: heartRate,
+}).strict();
 export const runSchema = z.object({
   ...metadata,
   source: z.enum(['manual', 'strava']),
@@ -104,6 +113,8 @@ export const runSchema = z.object({
   avgHeartRate: heartRate, maxHeartRate: heartRate,
   indoor: z.boolean().default(false),
   routePolyline: z.string().min(1).max(100_000).nullable().default(null),
+  // Null until fetched from Strava (and always for manual runs); [] when Strava has none.
+  laps: z.array(lapSchema).max(maxLaps).nullable().default(null),
   runType: z.enum(runTypes).nullable().default(null),
   rpe: z.number().int().min(1).max(10).nullable().default(null),
   notes: z.string().trim().min(1).max(1000).nullable().default(null),
@@ -119,6 +130,7 @@ export type SessionExercise = z.infer<typeof sessionExerciseSchema>;
 export type Routine = z.infer<typeof routineSchema>;
 export type Workout = z.infer<typeof workoutSchema>;
 export type Run = z.infer<typeof runSchema>;
+export type Lap = z.infer<typeof lapSchema>;
 export type RunType = typeof runTypes[number];
 export type Recommendation = {
   action: 'increase' | 'decrease' | 'hold' | 'baseline' | 'unsupported';

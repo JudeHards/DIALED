@@ -5,7 +5,7 @@ import { TransitionLink as Link } from '../components/TransitionLink';
 import { useTransitionNavigate as useNavigate } from '../lib/transitions';
 import { useTraining } from '../lib/Training';
 import { decodePolyline, routePath } from '../lib/route';
-import { formatDuration, formatKm, fromLocalInput, newRun, parseDuration, parseKm, runPace, runTypeLabels, runTypeOptions, stravaActivityUrl, toLocalInput } from '../lib/runs';
+import { formatDuration, formatKm, formatLapDistance, fromLocalInput, lapPace, newRun, parseDuration, parseKm, runPace, runTypeLabels, runTypeOptions, stravaActivityUrl, toLocalInput } from '../lib/runs';
 
 const dateTime = iso => new Date(iso).toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 
@@ -20,6 +20,27 @@ export function RouteMap({ polyline, label }) {
     </svg>
     <figcaption className="muted small-text"><span className="route-key start" aria-hidden="true"/>Start <span className="route-key end" aria-hidden="true"/>Finish</figcaption>
   </figure>;
+}
+
+// Strava's laps in order. An Apple Watch interval workout gives one lap per work
+// and recovery interval; a run with a single lap has nothing to break down.
+export function Laps({ run }) {
+  if (!run.laps || run.laps.length < 2) return null;
+  const heartRate = run.laps.some(lap => lap.avgHeartRate);
+  return <section className="panel section-gap" aria-labelledby="run-laps-heading">
+    <h2 id="run-laps-heading">Intervals</h2>
+    <p className="muted small-text">{run.laps.length} laps from Strava. Pace is over each lap’s full time, rests included.</p>
+    <div className="set-table-scroll" role="region" aria-label={`Laps of ${run.name}`} tabIndex={0}>
+      <table className="set-table lap-table">
+        <caption className="sr-only">Laps of {run.name}, in order</caption>
+        <thead><tr><th scope="col">Lap</th><th scope="col">Distance</th><th scope="col">Time</th><th scope="col">Pace</th>{heartRate && <th scope="col">Avg HR</th>}</tr></thead>
+        <tbody>{run.laps.map((lap, index) => <tr key={index}>
+          <th scope="row">{index + 1}</th><td>{formatLapDistance(lap.distanceM)}</td><td>{formatDuration(lap.elapsedTimeS)}</td><td>{lapPace(lap)}</td>
+          {heartRate && <td>{lap.avgHeartRate ? `${lap.avgHeartRate} bpm` : '—'}</td>}
+        </tr>)}</tbody>
+      </table>
+    </div>
+  </section>;
 }
 
 function Choice({ label, options, value, onChange, className = 'choice-chip' }) {
@@ -146,9 +167,10 @@ export default function Run() {
     </div>
     <dl className="run-stats">{stats.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
     {run.routePolyline && <RouteMap polyline={run.routePolyline} label={`Route shape of ${run.name}`}/>}
+    <Laps run={run}/>
     {run.source === 'strava' && <p className="strava-attribution"><a href={stravaActivityUrl(run.stravaActivityId)} target="_blank" rel="noopener noreferrer" className="strava-link">View on Strava</a><span className="muted small-text">Powered by Strava</span></p>}
     <div className="section-gap"><RunForm key={run.id} run={run}/></div>
     {run.source === 'manual' && <div className="section-gap"><DeleteRun run={run}/></div>}
-    {run.source === 'strava' && <p className="muted small-text section-gap">Distance, time, heart rate and the name come from Strava and update when they change there within a week of the run. Delete or edit those on Strava.</p>}
+    {run.source === 'strava' && <p className="muted small-text section-gap">Distance, time, heart rate, laps and the name come from Strava and update when they change there within a week of the run. Delete or edit those on Strava.</p>}
   </>;
 }

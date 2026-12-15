@@ -9,7 +9,7 @@ import Run from './Run';
 
 const stravaRun = { id: '6b0d2c5e-1d43-4e0c-9a51-1f9e8a2b7c11', name: 'Morning Run', version: 3, source: 'strava', stravaActivityId: '13579', startedAt: '2026-12-14T07:00:00.000Z',
   distanceM: 8012.4, movingTimeS: 2480, elapsedTimeS: 2550, elevationGainM: 61, avgHeartRate: 152, maxHeartRate: 178, indoor: false,
-  routePolyline: '_p~iF~ps|U_ulLnnqC_mqNvxq`@', runType: null, rpe: null, notes: null };
+  routePolyline: '_p~iF~ps|U_ulLnnqC_mqNvxq`@', laps: null, runType: null, rpe: null, notes: null };
 let api;
 beforeEach(() => {
   vi.clearAllMocks();
@@ -68,6 +68,26 @@ describe('a run imported from Strava', () => {
     expect(screen.getByText('Powered by Strava')).toBeTruthy();
     expect(screen.queryByLabelText('Distance (km)')).toBeNull();
     expect(screen.queryByText('Delete run')).toBeNull();
+  });
+  it('breaks an interval run into its laps, and shows nothing for a single lap', () => {
+    const work = { distanceM: 800, movingTimeS: 170, elapsedTimeS: 170, avgHeartRate: 172, maxHeartRate: 182 };
+    const rest = { distanceM: 200.4, movingTimeS: 40, elapsedTimeS: 120, avgHeartRate: null, maxHeartRate: null };
+    mocks.training.runs = [{ ...stravaRun, laps: [work, rest, work, { ...work, distanceM: 1609.3, elapsedTimeS: 400 }] }];
+    const { unmount } = render(<Run/>);
+    const table = screen.getByRole('table', { name: 'Laps of Morning Run, in order' });
+    const rows = table.querySelectorAll('tbody tr');
+    expect(rows).toHaveLength(4);
+    expect([...rows[0].children].map(cell => cell.textContent)).toEqual(['1', '800 m', '2:50', '3:33 /km', '172 bpm']);
+    expect([...rows[1].children].map(cell => cell.textContent)).toEqual(['2', '200 m', '2:00', '9:59 /km', '—']);
+    expect(rows[3].children[1].textContent).toBe('1.61 km');
+    expect(screen.getByText(/4 laps from Strava/)).toBeTruthy();
+    unmount();
+    for (const laps of [null, [], [work]]) {
+      mocks.training.runs = [{ ...stravaRun, laps }];
+      const view = render(<Run/>);
+      expect(screen.queryByRole('heading', { name: 'Intervals' })).toBeNull();
+      view.unmount();
+    }
   });
   it('saves only type, effort and notes onto the latest version', async () => {
     render(<Run/>);
