@@ -18,7 +18,7 @@ export default defineConfig({
       manifest: {
         name: 'Dialed - Workout Tracker',
         short_name: 'Dialed',
-        description: 'Your training, simplified. Track workouts and manage routines.',
+        description: 'Your training, simplified. Track workouts, runs and routines.',
         theme_color: '#0b1114',
         background_color: '#0b1114',
         // A stable identity: the installed app survives start_url or hosting changes.

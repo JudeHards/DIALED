@@ -1,15 +1,19 @@
 import type { Workout } from './contracts';
 import { muscles, muscleParts, exerciseMuscleGroups } from './muscles';
-function localDate(date: Date, timezone: string) {
+export function localDate(date: Date, timezone: string) {
   const parts = new Intl.DateTimeFormat('en-CA', { timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(date);
   return ['year', 'month', 'day'].map(type => parts.find(p => p.type === type)!.value).join('-');
 }
-export function weeklySummary(history: Workout[], timezone: string, now = new Date()) {
+// The training week runs Monday–Sunday in the saved timezone, as local dates.
+export function weekBounds(timezone: string, now = new Date()) {
   const today = new Date(localDate(now, timezone) + 'T12:00:00Z');
   today.setUTCDate(today.getUTCDate() - ((today.getUTCDay() + 6) % 7));
   const start = today.toISOString().slice(0, 10);
   today.setUTCDate(today.getUTCDate() + 7);
-  const endExclusive = today.toISOString().slice(0, 10);
+  return { start, endExclusive: today.toISOString().slice(0, 10) };
+}
+export function weeklySummary(history: Workout[], timezone: string, now = new Date()) {
+  const { start, endExclusive } = weekBounds(timezone, now);
   const counts = muscles.map(muscle => ({ muscle, primarySets: 0, secondarySets: 0 }));
   const partCounts = muscleParts.map(({ id: part, label, group }) => ({ part, label, group, primarySets: 0, secondarySets: 0, biasedSets: 0 }));
   const partIndex = new Map(partCounts.map(item => [item.part, item]));

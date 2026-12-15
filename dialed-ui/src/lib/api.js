@@ -34,32 +34,35 @@ export async function request(userId, path, opts = {}) {
     return res.status === 204 ? null : res.json();
   }
 }
-const routineSaves = new Map();
-function serializeRoutine(userId, id, operation) {
-  const key = `${userId}:${id}`;
-  const previous = routineSaves.get(key) ?? Promise.resolve();
+const documentSaves = new Map();
+// One save at a time per document, across tabs where Web Locks are available.
+function serializeDocument(userId, kind, id, operation) {
+  const key = `${kind}:${userId}:${id}`;
+  const previous = documentSaves.get(key) ?? Promise.resolve();
   const next = previous.catch(() => {}).then(() => typeof navigator !== 'undefined' && navigator.locks
-    ? navigator.locks.request(`dialed-routine:${key}`, operation) : operation());
-  routineSaves.set(key, next);
-  return next.finally(() => { if (routineSaves.get(key) === next) routineSaves.delete(key); });
+    ? navigator.locks.request(`dialed-${kind}:${userId}:${id}`, operation) : operation());
+  documentSaves.set(key, next);
+  return next.finally(() => { if (documentSaves.get(key) === next) documentSaves.delete(key); });
 }
+const rejectedStatuses = [400, 404, 409, 413, 422];
 export function apiFor(userId) {
   const get = path => request(userId, path);
   const write = (path, body, method = 'PUT') => request(userId, path, { method, body: JSON.stringify(body) });
-  async function saveRoutine(routine) {
-    // Keep the request itself on disk before sending it. A timeout may happen
-    // after the database committed; changing the mutation ID would then conflict.
-    const requested = structuredClone(routine);
-    return serializeRoutine(userId, routine.id, async () => {
-      const key = `routineMutation:${routine.id}`;
+  // Routines and runs save online only. Keep the request itself on disk before
+  // sending it: a timeout may happen after the database committed, and changing
+  // the mutation ID would then conflict.
+  const durableSave = (kind, path) => async document => {
+    const requested = structuredClone(document);
+    return serializeDocument(userId, kind, document.id, async () => {
+      const key = `${kind}Mutation:${document.id}`;
       let stored = await cached(userId, key);
       const original = JSON.stringify(requested);
       if (!stored?.pending && stored?.original === original) return stored.saved;
       if (stored?.pending) {
         let saved;
-        try { saved = await write(`/routines/${routine.id}`, stored.pending); }
+        try { saved = await write(path(document.id), stored.pending); }
         catch (error) {
-          if ([400, 404, 409, 413, 422].includes(error.status)) await cached(userId, key, null);
+          if (rejectedStatuses.includes(error.status)) await cached(userId, key, null);
           throw error;
         }
         await cached(userId, key, { original: stored.original, saved });
@@ -68,27 +71,40 @@ export function apiFor(userId) {
         // lost. Confirm that request before advancing to the newer version.
         if (requested.version === stored.pending.expectedVersion) requested.version = saved.version;
       }
-      const payload = { routine: requested, expectedVersion: requested.version, mutationId: crypto.randomUUID() };
+      const payload = { [kind]: requested, expectedVersion: requested.version, mutationId: crypto.randomUUID() };
       stored = { pending: payload, original };
       await cached(userId, key, stored);
       try {
-        const saved = await write(`/routines/${routine.id}`, payload);
+        const saved = await write(path(document.id), payload);
         await cached(userId, key, { original, saved }); return saved;
       } catch (error) {
-        if ([400, 404, 409, 413, 422].includes(error.status)) await cached(userId, key, null);
+        if (rejectedStatuses.includes(error.status)) await cached(userId, key, null);
         throw error;
       }
     });
-  }
+  };
+  const saveRoutine = durableSave('routine', id => `/routines/${id}`);
+  const saveRun = durableSave('run', id => `/runs/${id}`);
   return {
     exercises: () => get('/exercises'), routines: () => get('/routines'), workouts: () => get('/workouts'),
     workout: id => get(`/workouts/${id}`), profile: () => get('/profile'),
     saveProfile: timezone => write('/profile', { timezone }),
     saveRoutine,
-    deleteRoutine: routine => serializeRoutine(userId, routine.id, async () => {
+    deleteRoutine: routine => serializeDocument(userId, 'routine', routine.id, async () => {
       await write(`/routines/${routine.id}`, { expectedVersion: routine.version }, 'DELETE');
       await cached(userId, `routineMutation:${routine.id}`, null);
     }),
+    runs: etag => get(`/runs${etag ? `?etag=${encodeURIComponent(etag)}` : ''}`),
+    saveRun,
+    deleteRun: run => serializeDocument(userId, 'run', run.id, async () => {
+      await write(`/runs/${run.id}`, { expectedVersion: run.version }, 'DELETE');
+      await cached(userId, `runMutation:${run.id}`, null);
+    }),
+    stravaStatus: () => get('/strava/status'),
+    stravaAuthorize: () => write('/strava/authorize', {}, 'POST'),
+    stravaFinish: () => write('/strava/finish', {}, 'POST'),
+    syncStrava: (force = false) => write('/strava/sync', { force }, 'POST'),
+    disconnectStrava: () => request(userId, '/strava', { method: 'DELETE' }),
     saveWorkout: payload => write(`/workouts/${payload.workout.id}${payload.workout.status === 'completed' ? '/complete' : ''}`, payload, payload.workout.status === 'completed' ? 'POST' : 'PUT'),
     deleteWorkout: (id, expectedVersion) => write(`/workouts/${id}`, { expectedVersion }, 'DELETE'),
     recommendation: (id, exerciseId) => get(`/workouts/${id}/exercises/${exerciseId}/recommendation`),

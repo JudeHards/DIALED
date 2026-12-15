@@ -4,7 +4,7 @@ Live app: https://dialed-jude.onrender.com
 
 On iPhone: open that link in Safari → Share → Add to Home Screen.
 
-An installable workout log: React/Vite frontend, Express/TypeScript API, shared Zod contracts, and Supabase Postgres/Auth. Weights are kilograms; dumbbell weights are per dumbbell.
+An installable workout and running log: React/Vite frontend, Express/TypeScript API, shared Zod contracts, and Supabase Postgres/Auth. Weights are kilograms; dumbbell weights are per dumbbell. Runs are in kilometres, with pace in minutes per kilometre.
 
 ## What is implemented
 
@@ -15,6 +15,7 @@ An installable workout log: React/Vite frontend, Express/TypeScript API, shared 
 - Account-scoped IndexedDB drafts, cached data, reconnect/startup retries, and conflict recovery. Legacy local-storage records remain untouched and require reviewed import in Settings.
 - An expanded exercise catalogue, including Step Ups, with snapshots of primary/secondary muscles and specific heads or regions. Weekly summaries track muscle groups, specific parts, and exercise biases from completed working sets in completed sessions, Monday–Sunday in the saved timezone. Biases describe an exercise's intended emphasis; set counts do not measure activation or guarantee isolation of a head.
 - A rest timer that starts when a set is logged. It stores the end time rather than counting down, so it stays correct after iOS suspends the app or the page reloads. It keeps the screen awake with the Screen Wake Lock API, chimes at the end, and can send a lock-screen alert through Web Push (on iPhone, only from the Home Screen app on iOS 16.4+). Rest defaults to 2:30 for compound lifts and 1:30 for isolation; −15/+15 adjustments are remembered per exercise.
+- Running, with Apple Watch runs imported through Strava. Each run keeps distance, moving and elapsed time, pace, elevation, average/maximum heart rate and the route shape, and you can add a run type, effort (RPE) and notes. History mixes workouts and runs with an All / Lifting / Running filter; Overview shows this week's kilometres, runs and moving time. Runs can also be added by hand. Runs are separate from lifting: they never change set counts, muscle summaries or load recommendations. See [Running: Apple Watch via Strava](#running-apple-watch-via-strava-optional).
 - Deterministic next-session load recommendations with explicit Apply. Two comparable sessions are required for progression; mixed weights and bodyweight do not receive automatic adjustments. Optional AI explanations (Groq, or OpenAI) cannot change numeric decisions and fail back to the rule explanation.
 
 ## Local setup
@@ -54,19 +55,42 @@ For optional AI explanations, set `GROQ_API_KEY` on the API server (create one a
 
 Lock-screen alerts need VAPID keys on the API server. Generate them once with `npx web-push generate-vapid-keys`, then set `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` and `VAPID_SUBJECT` (a `mailto:` address or your site URL). Without them the timer, wake lock and chime still work and Settings explains that alerts are unavailable. The server keeps each account's next alert in memory and sends one push when rest ends, only to Apple, Google, Mozilla or Microsoft push services. A restart drops pending alerts; running more than one API instance would need a shared scheduler.
 
+### Running: Apple Watch via Strava (optional)
+
+Apple offers no web access to Apple Health, and an iPhone web app can't track GPS with the screen locked, so Dialed doesn't record runs itself. Record the run on your Apple Watch, let it reach Strava, and Dialed imports it from there.
+
+1. **Apply the database migration first.** In the Supabase SQL Editor, run `supabase/migrations/202612150001_runs_strava.sql` once (new projects get it with the other migrations). Until it is applied, the API answers running requests with a 501 that names the missing migration, and the app shows that message.
+2. **Create a Strava API application** at https://www.strava.com/settings/api. Set **Authorization Callback Domain** to the host only, `dialed-jude.onrender.com`; Strava also accepts `localhost` for local development.
+3. **Set the API server's environment**, on Render or in `dialed-api/.env`:
+   - `STRAVA_CLIENT_ID` and `STRAVA_CLIENT_SECRET`, from the Strava application page.
+   - `STRAVA_REDIRECT_URI`: `https://dialed-jude.onrender.com/api/strava/callback`, or the default `http://localhost:3000/api/strava/callback` locally.
+
+   The secret stays on the server; nothing Strava-related goes into frontend configuration. Without these variables, Settings says Strava isn't set up and manual runs still work.
+4. **Get Watch runs into Strava.** In the Strava iPhone app, connect Apple Health so workouts recorded with the Watch's Workout app upload automatically, or record runs with Strava's own Watch app.
+5. **Connect.** In Dialed → Settings → *Running · Apple Watch via Strava*, tap **Connect with Strava** and approve access, including private activities. When Strava hands back to Safari instead of the Home Screen app, return to Dialed: it finishes connecting when it comes back to the foreground.
+
+How the import works:
+- Dialed checks Strava when the app opens, regains focus or comes back online (at most every two minutes), and on **Sync now**. Each check also imports a few pages of older history until your full history is in; it stays within Strava's rate limits.
+- Only Run, Trail Run and Virtual Run activities are imported. Treadmill and virtual runs are marked indoor, and Strava's race and long-run workout types set the initial run type.
+- Distance, times, heart rate, elevation, route and the name belong to Strava. Edits and deletions made on Strava within seven days of a run are picked up; older changes are not. Your run type, effort and notes are kept on re-import.
+- There are no Strava webhooks, so nothing imports while Dialed is closed. The API never needs a Supabase service-role key: every write runs under your own sign-in, and Strava tokens are reachable only through your own database functions.
+- New Strava API applications can connect one athlete, the owner, until Strava approves a higher athlete capacity. Request one from Strava if other people will connect.
+- **Disconnect** revokes Dialed's Strava access and deletes the connection and every imported run; runs added in Dialed stay. Imported runs link back with "View on Strava" and show "Powered by Strava". Run data is never sent to the AI explanation services.
+- The route is drawn from Strava's simplified route line as a plain outline, with no map tiles or third-party map service.
+
 ## Verification
 
 ```sh
 npm run check
 ```
 
-This builds all three workspaces, lints the API/frontend, and runs the tests. CI repeats the same command after a clean `npm ci`. Tests cover progression and week boundaries; PostgreSQL saves, RLS and restart persistence using PGlite; authenticated routes and AI fallbacks; account-separated IndexedDB queues, retries/conflicts; and session/set editor interactions. No live credentials are needed for the automated suite. Live Supabase and browser smoke checks are separate from the isolated suite.
+This builds all three workspaces, lints the API/frontend, and runs the tests. CI repeats the same command after a clean `npm ci`. Tests cover progression, week boundaries and run pace/weekly totals; PostgreSQL saves, RLS and restart persistence using PGlite, including runs and Strava connections; authenticated routes and AI fallbacks; the Strava sign-in, token refresh and import against a fake Strava; account-separated IndexedDB queues, retries/conflicts; and session/set editor interactions. No live credentials are needed for the automated suite. Live Supabase and browser smoke checks are separate from the isolated suite.
 
 ## Saving and recovery
 
 The API verifies the bearer token and uses that user's Supabase access for all queries. Routine starts copy the prescription into a separate session. The database captures authoritative exercise targets when an exercise with target metadata is first saved and preserves that snapshot when catalogue metadata changes. Older snapshots without specific targets remain readable, including offline workouts reaching the server for the first time; the app does not infer historical head biases from today's catalogue. Broad shoulder history is reported as unassigned instead of being attributed to a delt head. Versions reject conflicting device saves, and repeated mutation IDs replay their original result without duplicating a workout. Completed sessions are read-only.
 
-The UI first saves sessions in IndexedDB, then syncs while signed in on launch, reconnect, focus, and periodic retries. A routine save interrupted after submission can also be retried with its original mutation ID. Routines and preferences require connectivity. Expired authentication preserves drafts for the same account; switching accounts does not expose another account's queue. Conflict controls retain an archive before choosing the cloud version, keeping local edits, or making a separate copy. Settings provides exports and reviewed recovery of earlier local-storage records.
+The UI first saves sessions in IndexedDB, then syncs while signed in on launch, reconnect, focus, and periodic retries. A routine save interrupted after submission can also be retried with its original mutation ID. Routines, runs, Strava and preferences require connectivity; cached runs stay viewable offline. Expired authentication preserves drafts for the same account; switching accounts does not expose another account's queue. Conflict controls retain an archive before choosing the cloud version, keeping local edits, or making a separate copy. Settings provides exports and reviewed recovery of earlier local-storage records.
 
 Install/open the production web app online before expecting offline access. Initial sign-in and uncached data require the network. Clearing browser storage removes unsynced drafts. Keep the tab open to sync; background sync while the app is closed is not implemented. Service-worker updates are registered through the Vite PWA plugin only.
 

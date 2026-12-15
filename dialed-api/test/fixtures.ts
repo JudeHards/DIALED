@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { CatalogExercise, Routine, Workout } from '@dialed/shared';
+import type { CatalogExercise, Routine, Run, Workout } from '@dialed/shared';
 
 export const userA = '11111111-1111-4111-8111-111111111111';
 export const userB = '22222222-2222-4222-8222-222222222222';
@@ -11,4 +11,14 @@ export function workout(overrides: Partial<Workout> = {}): Workout {
 }
 export function routine(overrides: Partial<Routine> = {}): Routine {
   return { id: randomUUID(), name: 'Push day', version: 0, exercises: [{ id: randomUUID(), exerciseId: bench.id, prescription: { ...prescription } }], ...overrides };
+}
+export function run(overrides: Partial<Run> = {}): Run {
+  return { id: randomUUID(), name: 'Easy loop', version: 0, source: 'manual', stravaActivityId: null, startedAt: '2026-12-14T07:00:00.000Z',
+    distanceM: 5000, movingTimeS: 1500, elapsedTimeS: 1560, elevationGainM: 42, avgHeartRate: 148, maxHeartRate: 171, indoor: false,
+    routePolyline: null, runType: 'easy', rpe: 4, notes: 'Felt smooth', ...overrides };
+}
+// A Strava run as the API server maps it for import_strava_runs.
+export function stravaRun(activityId: string, overrides: Record<string, unknown> = {}) {
+  return { stravaActivityId: activityId, name: 'Morning Run', startedAt: '2026-12-10T07:00:00.000Z', distanceM: 8012.4, movingTimeS: 2480,
+    elapsedTimeS: 2550, elevationGainM: 61, avgHeartRate: 152, maxHeartRate: 178, indoor: false, routePolyline: '_p~iF~ps|U_ulLnnqC', runType: null, ...overrides };
 }

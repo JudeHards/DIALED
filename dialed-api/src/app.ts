@@ -2,10 +2,11 @@ import express, { type Request, type ErrorRequestHandler } from 'express';
 import cors from 'cors';
 import { createClient } from '@supabase/supabase-js';
 import { z } from 'zod';
-import { saveWorkoutSchema, saveRoutineSchema, profileSchema, recommend, weeklySummary } from '@dialed/shared';
+import { saveWorkoutSchema, saveRoutineSchema, saveRunSchema, profileSchema, recommend, weeklySummary, weeklyRunSummary } from '@dialed/shared';
 import { HttpError, SupabaseRepository, type Repository } from './services/repository';
 import { configuredExplanations, type Explanations } from './services/explanations';
 import { configuredRestAlerts, restAlertSchema, type RestAlerts } from './services/restAlerts';
+import { configuredStrava, type Strava } from './services/strava';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { extname, join } from 'node:path';
@@ -24,14 +25,31 @@ const idSchema = z.string().uuid();
 // Shared contracts can be loaded through either the ESM or CommonJS Zod export.
 // Validate the error shape rather than relying on cross-module instanceof checks.
 const validationErrorSchema = z.object({ name: z.literal('ZodError'), issues: z.array(z.object({ path: z.array(z.union([z.string(), z.number()])), message: z.string() })) });
-export function createApp(options: { authenticate?: Authenticate; explanations?: Explanations; restAlerts?: RestAlerts; frontendDirectory?: string } = {}) {
+const escapeHtml = (value: string) => value.replace(/[&<>"']/g, char => `&#${char.charCodeAt(0)};`);
+// The page Strava redirects to. It may open in Safari rather than the installed
+// app, so it only reports the outcome; the app claims the connection itself.
+function stravaCallbackPage(ok: boolean, message: string, appUrl: string) {
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Dialed · Strava</title>
+<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0b1114;color:#eef3f1;font:16px/1.5 system-ui,-apple-system,sans-serif}main{max-width:26rem;padding:2rem}h1{font-size:1.4rem;margin:0 0 .5rem}p{color:#a9b6b2}a{display:inline-block;margin-top:1rem;padding:.75rem 1.1rem;border-radius:.6rem;background:#fc5200;color:#fff;text-decoration:none;font-weight:600}</style></head>
+<body><main><h1>${ok ? 'Strava connected' : 'Strava not connected'}</h1><p>${escapeHtml(message)}</p><p>If Dialed is installed on your Home Screen, switch back to it now; this page can be closed.</p><a href="${escapeHtml(appUrl)}">Open Dialed</a></main></body></html>`;
+}
+export function createApp(options: { authenticate?: Authenticate; explanations?: Explanations; restAlerts?: RestAlerts; strava?: Strava; frontendDirectory?: string } = {}) {
   const app = express();
   const explanations = options.explanations ?? configuredExplanations();
   const restAlerts = options.restAlerts ?? configuredRestAlerts();
+  const strava = options.strava ?? configuredStrava();
+  const origins = (process.env.APP_ORIGINS ?? 'http://localhost:5173,http://127.0.0.1:5173').split(',');
   app.disable('x-powered-by');
-  app.use(cors({ origin: (process.env.APP_ORIGINS ?? 'http://localhost:5173,http://127.0.0.1:5173').split(',') }));
+  app.use(cors({ origin: origins }));
   app.use(express.json({ limit: '1mb' }));
   app.get('/health', (_req, res) => res.json({ status: 'ok', configured: Boolean(process.env.SUPABASE_URL && process.env.SUPABASE_PUBLISHABLE_KEY) }));
+  // Public: Strava's redirect carries no Dialed session. The signed state names the account.
+  app.get('/api/strava/callback', async (req, res) => {
+    const { ok, message } = await strava.callback(req.query);
+    const appUrl = `${options.frontendDirectory ? '' : origins[0]}/settings?strava=${ok ? 'connected' : 'failed'}`;
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(ok ? 200 : 400).type('html').send(stravaCallbackPage(ok, message, appUrl));
+  });
   app.use('/api', async (req, res, next) => {
     const match = req.headers.authorization?.match(/^Bearer (.+)$/);
     if (!match) throw new HttpError(401, 'Sign in to access your training.');
@@ -92,7 +110,41 @@ export function createApp(options: { authenticate?: Authenticate; explanations?:
   });
   app.get('/api/summary/weekly', async (_req, res) => {
     const repo = (res.locals.context as Context).repo;
-    res.json(weeklySummary(await repo.workouts(), (await repo.profile())?.timezone ?? 'UTC'));
+    const [workouts, runs, profile] = await Promise.all([repo.workouts(), repo.runs(), repo.profile()]);
+    const timezone = profile?.timezone ?? 'UTC';
+    res.json({ ...weeklySummary(workouts, timezone), runs: weeklyRunSummary(runs, timezone) });
+  });
+  // Clients pass the etag they hold; an unchanged list is not sent again.
+  app.get('/api/runs', async (req, res) => {
+    const repo = (res.locals.context as Context).repo;
+    const etag = await repo.runsEtag();
+    if (req.query.etag === etag) { res.json({ etag, unchanged: true }); return; }
+    res.json({ etag, runs: await repo.runs() });
+  });
+  app.get('/api/runs/:id', async (req, res) => res.json(await (res.locals.context as Context).repo.run(idSchema.parse(req.params.id))));
+  app.put('/api/runs/:id', async (req, res) => {
+    const { run, expectedVersion, mutationId } = saveRunSchema.parse(req.body);
+    if (run.id !== req.params.id || run.version !== expectedVersion) throw new HttpError(400, 'Run ID/version mismatch');
+    res.json(await (res.locals.context as Context).repo.saveRun(run, expectedVersion, mutationId));
+  });
+  app.delete('/api/runs/:id', async (req, res) => {
+    const version = z.object({ expectedVersion: z.number().int().positive() }).strict().parse(req.body).expectedVersion;
+    await (res.locals.context as Context).repo.deleteRun(idSchema.parse(req.params.id), version); res.status(204).end();
+  });
+  app.get('/api/strava/status', async (_req, res) => res.json(await strava.status((res.locals.context as Context).repo)));
+  app.post('/api/strava/authorize', (_req, res) => res.json({ url: strava.authorizeUrl((res.locals.context as Context).userId) }));
+  app.post('/api/strava/finish', async (_req, res) => {
+    const { userId, repo } = res.locals.context as Context;
+    res.json(await strava.finish(userId, repo));
+  });
+  app.post('/api/strava/sync', async (req, res) => {
+    const { force } = z.object({ force: z.boolean().default(false) }).strict().parse(req.body ?? {});
+    const { userId, repo } = res.locals.context as Context;
+    res.json(await strava.sync(userId, repo, { force }));
+  });
+  app.delete('/api/strava', async (_req, res) => {
+    const { userId, repo } = res.locals.context as Context;
+    res.json({ removedRuns: await strava.disconnect(userId, repo) });
   });
   app.get('/api/rest-alerts/config', (_req, res) => res.json({ publicKey: restAlerts.publicKey }));
   app.put('/api/rest-alerts/:id', (req, res) => {
