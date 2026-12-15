@@ -1,6 +1,7 @@
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
-import { HttpError, type Repository, type StravaConnection, type StravaImportRun } from './repository';
+import { maxLaps, type Lap } from '@dialed/shared';
+import { HttpError, type Repository, type StravaConnection, type StravaImportRun, type StravaLaps } from './repository';
 
 // Apple Watch runs reach Dialed through Strava: the Watch records the run, Strava
 // receives it (Strava's Watch app or its Apple Health connection), and Dialed
@@ -17,11 +18,15 @@ const forwardOverlapMs = 7 * 24 * 60 * 60 * 1000;
 const pageSize = 200;
 const maxForwardPages = 5;
 const maxBackfillPages = 3;
+// Activity details (heart rate fallback and laps) a single sync may fetch.
+const detailBudget = 10;
 const runSports = new Set(['Run', 'TrailRun', 'VirtualRun']);
 
+type SyncWork = { details: number; laps: StravaLaps[] };
 export type StravaConfig = { clientId: string; clientSecret: string; redirectUri: string };
 type Fetch = typeof fetch;
-type StravaRepository = Pick<Repository, 'stravaConnection' | 'linkStrava' | 'updateStravaTokens' | 'markStravaReconnect' | 'importStravaRuns' | 'disconnectStrava'>;
+type StravaRepository = Pick<Repository, 'stravaConnection' | 'linkStrava' | 'updateStravaTokens' | 'markStravaReconnect' | 'importStravaRuns'
+  | 'stravaRunsMissingLaps' | 'storeStravaLaps' | 'disconnectStrava'>;
 export type StravaStatus = {
   configured: boolean; connected: boolean; athleteName: string | null; lastSyncedAt: string | null;
   historyComplete: boolean; needsReconnect: boolean; imported: number; error: string | null;
@@ -37,8 +42,14 @@ const activitySchema = z.object({
   total_elevation_gain: z.number().nullish(), trainer: z.boolean().nullish(), workout_type: z.number().nullish(),
   has_heartrate: z.boolean().nullish(), average_heartrate: z.number().nullish(), max_heartrate: z.number().nullish(),
   map: z.object({ summary_polyline: z.string().nullish() }).passthrough().nullish(),
+  // Only an activity's detail lists its laps.
+  laps: z.array(z.unknown()).nullish(),
 }).passthrough();
 type Activity = z.infer<typeof activitySchema>;
+const lapSchema = z.object({
+  lap_index: z.number().nullish(), distance: z.number().nullish(), moving_time: z.number().nullish(), elapsed_time: z.number().nullish(),
+  average_heartrate: z.number().nullish(), max_heartrate: z.number().nullish(),
+}).passthrough();
 
 export class StravaError extends Error {
   constructor(public status: number, message: string) { super(message); }
@@ -77,6 +88,23 @@ export function toImportRun(activity: Activity): StravaImportRun | null {
     // Strava run workout types: 1 race, 2 long run. Only an initial suggestion.
     runType: activity.workout_type === 1 ? 'race' : activity.workout_type === 2 ? 'long' : null,
   };
+}
+
+const wholeSeconds = (value: number | null | undefined) => value != null && Number.isFinite(value) ? Math.min(604_800, Math.max(0, Math.round(value))) : 0;
+
+// Maps a detailed activity's laps, in order, to Dialed's lap fields. Laps that
+// aren't readable are dropped; an activity without laps gives [].
+export function toLaps(activity: Activity): Lap[] {
+  const laps = (activity.laps ?? []).map(item => lapSchema.safeParse(item)).filter(result => result.success).map(result => result.data!);
+  return laps
+    .map((lap, position) => ({ lap, order: lap.lap_index != null && Number.isFinite(lap.lap_index) ? lap.lap_index : position }))
+    .sort((a, b) => a.order - b.order)
+    .slice(0, maxLaps)
+    .map(({ lap }) => ({
+      distanceM: Math.min(1_000_000, Math.round(Math.max(0, lap.distance ?? 0) * 10) / 10),
+      movingTimeS: wholeSeconds(lap.moving_time), elapsedTimeS: wholeSeconds(lap.elapsed_time ?? lap.moving_time),
+      avgHeartRate: heartRate(lap.average_heartrate), maxHeartRate: heartRate(lap.max_heartrate),
+    }));
 }
 
 export class Strava {
@@ -196,8 +224,9 @@ export class Strava {
     }
   }
 
-  // `budget` caps the extra detail requests a single sync may spend.
-  private async page(accessToken: string, query: Record<string, number>, budget: { details: number }) {
+  // `work.details` caps the activity details a single sync may fetch; laps read
+  // from those details wait in `work.laps` until their runs are imported.
+  private async page(accessToken: string, query: Record<string, number>, work: SyncWork) {
     const activities = z.array(z.unknown()).parse(await this.get('/athlete/activities', accessToken, { per_page: pageSize, ...query }));
     const parsed = activities.map(item => activitySchema.safeParse(item)).filter(result => result.success).map(result => result.data!);
     const runs: StravaImportRun[] = [];
@@ -205,11 +234,13 @@ export class Strava {
       const run = toImportRun(activity);
       if (!run) continue;
       // Summaries normally carry heart rate; fetch the detail only when they don't.
-      if (activity.has_heartrate && run.avgHeartRate === null && budget.details > 0) {
-        budget.details -= 1;
+      if (activity.has_heartrate && run.avgHeartRate === null && work.details > 0) {
+        work.details -= 1;
         try {
-          const detail = toImportRun(activitySchema.parse(await this.get(`/activities/${activity.id}`, accessToken)));
+          const detailed = activitySchema.parse(await this.get(`/activities/${activity.id}`, accessToken));
+          const detail = toImportRun(detailed);
           if (detail) { run.avgHeartRate = detail.avgHeartRate; run.maxHeartRate = detail.maxHeartRate; }
+          work.laps.push({ stravaActivityId: run.stravaActivityId, laps: toLaps(detailed) });
         } catch { /* Keep the run without heart rate rather than skip it. */ }
       }
       runs.push(run);
@@ -218,8 +249,31 @@ export class Strava {
     return { runs, full: activities.length >= pageSize, oldest: starts.length ? Math.min(...starts) : null };
   }
 
+  // Fetches laps for imported runs that don't have them yet, newest first, with
+  // whatever detail budget is left, and stores them with any laps already read.
+  // A rate limit or outage here only postpones laps to a later sync.
+  private async fetchLaps(accessToken: string, repo: StravaRepository, work: SyncWork) {
+    if (work.details > 0) {
+      const have = new Set(work.laps.map(item => item.stravaActivityId));
+      const missing = (await repo.stravaRunsMissingLaps(work.details + have.size)).filter(id => !have.has(id)).slice(0, work.details);
+      for (const id of missing) {
+        work.details -= 1;
+        try {
+          work.laps.push({ stravaActivityId: id, laps: toLaps(activitySchema.parse(await this.get(`/activities/${id}`, accessToken))) });
+        } catch (error) {
+          if (error instanceof StravaError && error.status === 401) throw error;
+          // Gone or unreadable on Strava: store no laps so it isn't fetched again.
+          if (error instanceof StravaError && error.status === 404 || error instanceof z.ZodError) { work.laps.push({ stravaActivityId: id, laps: [] }); continue; }
+          break;
+        }
+      }
+    }
+    return work.laps.length ? repo.storeStravaLaps(work.laps) : 0;
+  }
+
   // Imports new runs, then works backwards through older history a few pages at a
-  // time. Bounded to about eight Strava requests, well inside its rate limits.
+  // time, then fills in laps. Bounded to about eighteen Strava requests (eight
+  // list pages and ten activity details), well inside its rate limits.
   sync(userId: string, repo: StravaRepository, { force = false } = {}): Promise<StravaStatus> {
     const running = this.inflight.get(userId);
     if (running) return running;
@@ -233,7 +287,7 @@ export class Strava {
     if (!connection || !this.config || connection.needsReconnect) return this.describe(connection);
     if (!force && this.now() - (this.lastSync.get(userId) ?? 0) < syncIntervalMs) return this.describe(connection);
     this.lastSync.set(userId, this.now());
-    let imported = 0; const budget = { details: 10 };
+    let imported = 0; const work: SyncWork = { details: detailBudget, laps: [] };
     try {
       const token = await this.accessToken(connection, repo);
       if (!token) return this.describe(connection, { needsReconnect: true });
@@ -244,17 +298,19 @@ export class Strava {
       const forwardAfter = new Date(Date.parse(connection.newestStart ?? connection.connectedAt) - forwardOverlapMs).toISOString();
       const forward: StravaImportRun[] = []; let complete = false;
       for (let page = 1; page <= maxForwardPages; page += 1) {
-        const result = await this.page(token, { after: epochSeconds(forwardAfter), page }, budget);
+        const result = await this.page(token, { after: epochSeconds(forwardAfter), page }, work);
         forward.push(...result.runs);
         if (!result.full) { complete = true; break; }
       }
       imported += await repo.importStravaRuns({ runs: forward, forwardAfter: complete ? forwardAfter : null, newestStart: newest(forward), backfillBefore });
 
       for (let page = 0; page < maxBackfillPages && backfillBefore; page += 1) {
-        const result = await this.page(token, { before: epochSeconds(backfillBefore) }, budget);
+        const result = await this.page(token, { before: epochSeconds(backfillBefore) }, work);
         backfillBefore = result.full && result.oldest !== null ? new Date(result.oldest).toISOString() : null;
         imported += await repo.importStravaRuns({ runs: result.runs, newestStart: newest(result.runs), backfillBefore });
       }
+      // Not counted in `imported`: the app reports that as runs updated.
+      await this.fetchLaps(token, repo, work);
       return this.describe(await repo.stravaConnection(), { imported });
     } catch (error) {
       if (error instanceof StravaError && error.status === 401) {

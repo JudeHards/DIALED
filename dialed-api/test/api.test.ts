@@ -18,7 +18,8 @@ function repository(): Repository {
     runs: vi.fn(async () => []), runsEtag: vi.fn(async () => '0.0'), run: vi.fn(async () => run()),
     saveRun: vi.fn(async doc => ({ ...doc, version: doc.version + 1 })), deleteRun: vi.fn(async () => undefined),
     stravaConnection: vi.fn(async () => null), linkStrava: vi.fn(async () => undefined), updateStravaTokens: vi.fn(async () => undefined),
-    markStravaReconnect: vi.fn(async () => undefined), importStravaRuns: vi.fn(async () => 0), disconnectStrava: vi.fn(async () => 0),
+    markStravaReconnect: vi.fn(async () => undefined), importStravaRuns: vi.fn(async () => 0),
+    stravaRunsMissingLaps: vi.fn(async () => []), storeStravaLaps: vi.fn(async () => 0), disconnectStrava: vi.fn(async () => 0),
   };
 }
 const stravaConfig = { clientId: '4242', clientSecret: 'shh-secret', redirectUri: 'https://dialed.example/api/strava/callback' };

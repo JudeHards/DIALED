@@ -22,6 +22,12 @@ export function runSummary(run) {
   return run.distanceM > 0 ? `${formatKm(run.distanceM)} km · ${runPace(run)} · ${formatDuration(run.movingTimeS)}` : `${formatDuration(run.movingTimeS)} · no distance recorded`;
 }
 
+// Laps are short, so 800 m reads better than 0.80 km.
+export const formatLapDistance = metres => metres < 1000 ? `${Math.round(metres)} m` : `${formatKm(metres)} km`;
+// A lap's pace over its whole length. Elapsed time, not moving time, so a
+// standing recovery reads as slow rather than as a sprint over a few metres.
+export const lapPace = lap => lap.distanceM > 0 && lap.elapsedTimeS > 0 ? formatPace(paceSecondsPerKm(lap.distanceM, lap.elapsedTimeS)) : '—';
+
 // Accepts "1:02:03", "25:30" or plain minutes ("45"). Returns seconds, or null.
 export function parseDuration(text) {
   const value = String(text ?? '').trim();
@@ -55,7 +61,7 @@ export function fromLocalInput(value) {
 export function newRun(now = new Date()) {
   return { id: crypto.randomUUID(), name: 'Run', version: 0, source: 'manual', stravaActivityId: null, startedAt: now.toISOString(),
     distanceM: 0, movingTimeS: 1, elapsedTimeS: null, elevationGainM: null, avgHeartRate: null, maxHeartRate: null, indoor: false,
-    routePolyline: null, runType: null, rpe: null, notes: null };
+    routePolyline: null, laps: null, runType: null, rpe: null, notes: null };
 }
 export const stravaActivityUrl = id => `https://www.strava.com/activities/${id}`;
 

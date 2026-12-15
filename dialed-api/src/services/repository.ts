@@ -1,6 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { z } from 'zod';
-import { catalogSchema, routineSchema, runSchema, workoutSchema, type CatalogExercise, type Routine, type Run, type Workout } from '@dialed/shared';
+import { catalogSchema, routineSchema, runSchema, workoutSchema, type CatalogExercise, type Lap, type Routine, type Run, type Workout } from '@dialed/shared';
 
 export class HttpError extends Error {
   constructor(public status: number, message: string) { super(message); }
@@ -9,8 +9,8 @@ export function dbError(error: { code?: string; message: string } | null) {
   if (!error) return;
   if ((error.code === '40001' || error.code === 'PT409')) throw new HttpError(409, error.message);
   if (error.code === '42501' || error.code === 'PGRST116') throw new HttpError(404, 'Record not found');
-  // Missing function or table: the code was deployed before its migration was applied.
-  if (['PGRST202', 'PGRST205', '42883', '42P01'].includes(error.code ?? '')) throw new HttpError(501, 'This feature needs the latest database migration. Apply the newest file in supabase/migrations.');
+  // Missing function, table or column: the code was deployed before its migration was applied.
+  if (['PGRST202', 'PGRST205', '42883', '42P01', '42703'].includes(error.code ?? '')) throw new HttpError(501, 'This feature needs the latest database migration. Apply the newest file in supabase/migrations.');
   if (error.code?.startsWith('22') || error.code?.startsWith('23')) throw new HttpError(400, 'Invalid workout, routine or run data');
   throw new HttpError(503, 'Storage is temporarily unavailable. Your draft is kept on this device.');
 }
@@ -37,6 +37,9 @@ export interface Repository {
   updateStravaTokens(tokens: StravaTokens): Promise<void>;
   markStravaReconnect(): Promise<void>;
   importStravaRuns(batch: StravaImportBatch): Promise<number>;
+  // Strava activity IDs of imported runs whose laps haven't been fetched, newest first.
+  stravaRunsMissingLaps(limit: number): Promise<string[]>;
+  storeStravaLaps(runs: StravaLaps[]): Promise<number>;
   disconnectStrava(): Promise<number>;
 }
 const timestamp = z.string().datetime();
@@ -49,16 +52,17 @@ export type StravaTokens = { accessToken: string; refreshToken: string; expiresA
 export type StravaLink = StravaTokens & { athleteId: string; athleteName: string | null; scope: string };
 // Strava-sourced run fields, as import_strava_runs stores them.
 export type StravaImportRun = Pick<Run, 'name' | 'startedAt' | 'distanceM' | 'movingTimeS' | 'elapsedTimeS' | 'elevationGainM' | 'avgHeartRate' | 'maxHeartRate' | 'indoor' | 'routePolyline' | 'runType'> & { stravaActivityId: string };
+export type StravaLaps = { stravaActivityId: string; laps: Lap[] };
 export type StravaImportBatch = { runs: StravaImportRun[]; forwardAfter?: string | null; newestStart?: string | null; backfillBefore: string | null };
 type RunRow = { id: string; name: string; version: number; source: string; strava_activity_id: string | null; started_at: string; distance_m: number; moving_time_s: number;
   elapsed_time_s: number | null; elevation_gain_m: number | null; avg_heart_rate: number | null; max_heart_rate: number | null; indoor: boolean; route_polyline: string | null;
-  run_type: string | null; rpe: number | null; notes: string | null };
-const runColumns = 'id,name,version,source,strava_activity_id::text,started_at,distance_m,moving_time_s,elapsed_time_s,elevation_gain_m,avg_heart_rate,max_heart_rate,indoor,route_polyline,run_type,rpe,notes';
+  laps: Lap[] | null; run_type: string | null; rpe: number | null; notes: string | null };
+const runColumns = 'id,name,version,source,strava_activity_id::text,started_at,distance_m,moving_time_s,elapsed_time_s,elevation_gain_m,avg_heart_rate,max_heart_rate,indoor,route_polyline,laps,run_type,rpe,notes';
 function runFromRow(row: RunRow): Run {
   return runSchema.parse({ id: row.id, name: row.name, version: row.version, source: row.source, stravaActivityId: row.strava_activity_id,
     startedAt: new Date(row.started_at).toISOString(), distanceM: Number(row.distance_m), movingTimeS: row.moving_time_s, elapsedTimeS: row.elapsed_time_s,
     elevationGainM: row.elevation_gain_m === null ? null : Number(row.elevation_gain_m), avgHeartRate: row.avg_heart_rate, maxHeartRate: row.max_heart_rate,
-    indoor: row.indoor, routePolyline: row.route_polyline, runType: row.run_type, rpe: row.rpe, notes: row.notes });
+    indoor: row.indoor, routePolyline: row.route_polyline, laps: row.laps, runType: row.run_type, rpe: row.rpe, notes: row.notes });
 }
 export class SupabaseRepository implements Repository {
   constructor(private db: SupabaseClient, private userId: string) {}
@@ -158,6 +162,15 @@ export class SupabaseRepository implements Repository {
   }
   async importStravaRuns(batch: StravaImportBatch) {
     const { data, error } = await this.db.rpc('import_strava_runs', { p_batch: batch }); dbError(error);
+    return Number(data ?? 0);
+  }
+  async stravaRunsMissingLaps(limit: number) {
+    const { data, error } = await this.db.from('runs').select('strava_activity_id::text').eq('source', 'strava').is('laps', null)
+      .order('started_at', { ascending: false }).limit(limit); dbError(error);
+    return ((data ?? []) as unknown as { strava_activity_id: string }[]).map(row => row.strava_activity_id);
+  }
+  async storeStravaLaps(runs: StravaLaps[]) {
+    const { data, error } = await this.db.rpc('store_strava_laps', { p_runs: runs }); dbError(error);
     return Number(data ?? 0);
   }
   async disconnectStrava() {

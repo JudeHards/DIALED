@@ -371,6 +371,46 @@ describe.sequential('production persistence migration', () => {
       expect((await stravaRuns()).map(r => r.strava_activity_id)).toEqual(['7001']);
     });
 
+    it('stores laps on the owner’s Strava runs, validated, bumping versions only on change', async () => {
+      const storeLaps = (runs: unknown, user = userA) => rpc<number>('select public.store_strava_laps($1::jsonb) as result', [JSON.stringify(runs)], user);
+      const lap = (overrides: Record<string, unknown> = {}) => ({ distanceM: 800, movingTimeS: 170, elapsedTimeS: 171, avgHeartRate: 172, maxHeartRate: 182, ...overrides });
+      const intervals = [lap(), lap({ distanceM: 212.1, movingTimeS: 41, elapsedTimeS: 120, avgHeartRate: 140, maxHeartRate: null })];
+      await importRuns({ runs: [stravaRun('7301'), stravaRun('7302', { startedAt: '2026-12-12T07:00:00.000Z' })] });
+      const [run7301] = (await stravaRuns()).filter(r => r.strava_activity_id === '7301');
+      expect((await getRun(run7301.id))!.laps).toBeNull();
+      const missing = async () => (await asUser(userA, () => db.query<{ id: string }>("select strava_activity_id::text as id from public.runs where source = 'strava' and laps is null order by started_at desc"))).rows.map(r => r.id).filter(id => id.startsWith('73'));
+      expect(await missing()).toEqual(['7302', '7301']);
+
+      expect(await storeLaps([{ stravaActivityId: '7301', laps: intervals }, { stravaActivityId: '7302', laps: [] }, { stravaActivityId: '999999', laps: [] }])).toBe(2);
+      const stored = runSchema.parse(await getRun(run7301.id));
+      expect(stored).toMatchObject({ laps: intervals, version: run7301.version + 1 });
+      expect(await missing()).toEqual([]);
+      // Unchanged laps keep the version; Strava re-imports keep the laps.
+      expect(await storeLaps([{ stravaActivityId: '7301', laps: intervals }])).toBe(0);
+      await importRuns({ runs: [stravaRun('7301', { name: 'Track night' })] });
+      expect(await getRun(run7301.id)).toMatchObject({ name: 'Track night', laps: intervals });
+      // Saving Dialed's fields leaves laps alone.
+      const latest = runSchema.parse(await getRun(run7301.id));
+      expect(await saveRun({ ...latest, laps: [], rpe: 9 })).toMatchObject({ rpe: 9, laps: intervals });
+
+      // Another account can't touch these runs; invalid laps are refused.
+      await link('5551003', userB);
+      expect(await storeLaps([{ stravaActivityId: '7301', laps: [] }], userB)).toBe(0);
+      expect((await getRun(run7301.id))!.laps).toEqual(intervals);
+      await disconnect(userB);
+      await expect(storeLaps([{ stravaActivityId: '7301', laps: [] }], userB)).rejects.toMatchObject({ code: '42501' });
+      for (const bad of [{ distanceM: -1 }, { movingTimeS: 1.5 }, { avgHeartRate: 400 }, { elapsedTimeS: 'long' }, { extra: true }]) {
+        await expect(storeLaps([{ stravaActivityId: '7301', laps: [lap(bad)] }])).rejects.toThrow();
+      }
+      await expect(storeLaps([{ stravaActivityId: '7301', laps: [{ distanceM: 800 }] }])).rejects.toMatchObject({ code: '22023' });
+      await expect(storeLaps([{ stravaActivityId: '7301', laps: Array.from({ length: 301 }, () => lap()) }])).rejects.toMatchObject({ code: '22023' });
+      await expect(storeLaps({ stravaActivityId: '7301' })).rejects.toMatchObject({ code: '22023' });
+      // Manual runs never carry laps, and clients can't write the column directly.
+      const manual = await saveRun({ ...run(), laps: intervals } as Run);
+      expect(manual.laps).toBeNull();
+      await expect(asUser(userA, () => db.query("update public.runs set laps = '[]' where id = $1", [run7301.id]))).rejects.toMatchObject({ code: '42501' });
+    });
+
     it('relinking another athlete clears the old imports, and disconnecting removes Strava data but not manual runs', async () => {
       const manual = await saveRun(run());
       await link('5551002');

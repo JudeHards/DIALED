@@ -59,7 +59,7 @@ Lock-screen alerts need VAPID keys on the API server. Generate them once with `n
 
 Apple offers no web access to Apple Health, and an iPhone web app can't track GPS with the screen locked, so Dialed doesn't record runs itself. Record the run on your Apple Watch, let it reach Strava, and Dialed imports it from there.
 
-1. **Apply the database migration first.** In the Supabase SQL Editor, run `supabase/migrations/202612150001_runs_strava.sql` once (new projects get it with the other migrations). Until it is applied, the API answers running requests with a 501 that names the missing migration, and the app shows that message.
+1. **Apply the database migrations first.** In the Supabase SQL Editor, run `supabase/migrations/202612150001_runs_strava.sql`, then `202612160001_run_laps.sql`, once each (new projects get them with the other migrations). Until it is applied, the API answers running requests with a 501 that names the missing migration, and the app shows that message.
 2. **Create a Strava API application** at https://www.strava.com/settings/api. Set **Authorization Callback Domain** to the host only, `dialed-jude.onrender.com`; Strava also accepts `localhost` for local development.
 3. **Set the API server's environment**, on Render or in `dialed-api/.env`:
    - `STRAVA_CLIENT_ID` and `STRAVA_CLIENT_SECRET`, from the Strava application page.
@@ -72,6 +72,7 @@ Apple offers no web access to Apple Health, and an iPhone web app can't track GP
 How the import works:
 - Dialed checks Strava when the app opens, regains focus or comes back online (at most every two minutes), and on **Sync now**. Each check also imports a few pages of older history until your full history is in; it stays within Strava's rate limits.
 - Only Run, Trail Run and Virtual Run activities are imported. Treadmill and virtual runs are marked indoor, and Strava's race and long-run workout types set the initial run type.
+- Laps come from each run's Strava detail. An Apple Watch interval workout (a Custom Workout with work and recovery steps) reaches Strava as one lap per interval, and Dialed shows them under **Intervals** on the run. Each sync fetches laps for up to ten runs, newest first, sharing that budget with the heart-rate fallback, so a long history fills in over many syncs. Laps are fetched once per run: changes made to a run's laps on Strava later are not picked up.
 - Distance, times, heart rate, elevation, route and the name belong to Strava. Edits and deletions made on Strava within seven days of a run are picked up; older changes are not. Your run type, effort and notes are kept on re-import.
 - There are no Strava webhooks, so nothing imports while Dialed is closed. The API never needs a Supabase service-role key: every write runs under your own sign-in, and Strava tokens are reachable only through your own database functions.
 - New Strava API applications can connect one athlete, the owner, until Strava approves a higher athlete capacity. Request one from Strava if other people will connect.

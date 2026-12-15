@@ -4,7 +4,7 @@ const { auth } = vi.hoisted(() => ({ auth: { getSession: vi.fn(), refreshSession
 vi.mock('../src/lib/supabase', () => ({ supabase: { auth } }));
 import { apiFor } from '../src/lib/api';
 import { cached, database } from '../src/lib/offline';
-import { formatDuration, formatKm, formatPace, fromLocalInput, historyItems, newRun, parseDuration, parseKm, runSummary, toLocalInput } from '../src/lib/runs';
+import { formatDuration, formatKm, formatLapDistance, formatPace, fromLocalInput, lapPace, historyItems, newRun, parseDuration, parseKm, runSummary, toLocalInput } from '../src/lib/runs';
 import { decodePolyline, routePath } from '../src/lib/route';
 
 describe('run formatting and parsing', () => {
@@ -17,6 +17,12 @@ describe('run formatting and parsing', () => {
     expect(formatPace(null)).toBe('—');
     expect(runSummary({ distanceM: 10_000, movingTimeS: 3000 })).toBe('10.00 km · 5:00 /km · 50:00');
     expect(runSummary({ distanceM: 0, movingTimeS: 1800 })).toBe('30:00 · no distance recorded');
+  });
+  it('formats laps in metres until a kilometre, with pace over the whole lap', () => {
+    expect(formatLapDistance(399.6)).toBe('400 m');
+    expect(formatLapDistance(1000)).toBe('1.00 km');
+    expect(lapPace({ distanceM: 400, movingTimeS: 30, elapsedTimeS: 90 })).toBe('3:45 /km');
+    expect(lapPace({ distanceM: 0, movingTimeS: 60, elapsedTimeS: 60 })).toBe('—');
   });
   it('accepts the time formats people type and rejects the rest', () => {
     expect(parseDuration('27:45')).toBe(1665);

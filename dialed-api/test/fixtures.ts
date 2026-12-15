@@ -15,7 +15,7 @@ export function routine(overrides: Partial<Routine> = {}): Routine {
 export function run(overrides: Partial<Run> = {}): Run {
   return { id: randomUUID(), name: 'Easy loop', version: 0, source: 'manual', stravaActivityId: null, startedAt: '2026-12-14T07:00:00.000Z',
     distanceM: 5000, movingTimeS: 1500, elapsedTimeS: 1560, elevationGainM: 42, avgHeartRate: 148, maxHeartRate: 171, indoor: false,
-    routePolyline: null, runType: 'easy', rpe: 4, notes: 'Felt smooth', ...overrides };
+    routePolyline: null, laps: null, runType: 'easy', rpe: 4, notes: 'Felt smooth', ...overrides };
 }
 // A Strava run as the API server maps it for import_strava_runs.
 export function stravaRun(activityId: string, overrides: Record<string, unknown> = {}) {

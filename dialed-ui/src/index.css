@@ -3008,6 +3008,9 @@ section.panel.exercise-card .set-list {
   font-variant-numeric: tabular-nums;
 }
 
+.lap-table { font-variant-numeric: tabular-nums; margin-top: 8px; }
+.lap-table td, .lap-table th { white-space: nowrap; }
+
 .route-map {
   margin: 0 0 16px;
   padding: 12px;

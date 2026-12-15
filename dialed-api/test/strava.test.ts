@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { Strava, configuredStrava, toImportRun } from '../src/services/strava';
-import { HttpError, type StravaConnection, type StravaImportBatch, type StravaLink, type StravaTokens } from '../src/services/repository';
+import { Strava, configuredStrava, toImportRun, toLaps } from '../src/services/strava';
+import { HttpError, type StravaConnection, type StravaImportBatch, type StravaLaps, type StravaLink, type StravaTokens } from '../src/services/repository';
 import { userA, userB } from './fixtures';
 
 const config = { clientId: '4242', clientSecret: 'shh-secret', redirectUri: 'https://dialed.example/api/strava/callback' };
@@ -16,7 +16,7 @@ function activity(id: number, start: string, overrides: Record<string, unknown> 
 // A fake Strava: tokens, an activity list honouring after/before/page, and details.
 function fakeStrava(activities: ReturnType<typeof activity>[] = []) {
   const calls: Call[] = [];
-  const state = { tokenStatus: 200, listStatus: 200, refreshed: 0, activities, details: new Map<number, unknown>() };
+  const state = { tokenStatus: 200, listStatus: 200, detailStatus: 200, refreshed: 0, activities, details: new Map<number, unknown>() };
   const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
   const fetchImpl = vi.fn(async (input: string | URL, init: RequestInit = {}) => {
     const url = new URL(input.toString());
@@ -37,6 +37,7 @@ function fakeStrava(activities: ReturnType<typeof activity>[] = []) {
       return json(matching.slice((page - 1) * perPage, page * perPage));
     }
     const detail = url.pathname.match(/^\/api\/v3\/activities\/(\d+)$/);
+    if (detail && state.detailStatus !== 200) return json({ message: 'nope' }, state.detailStatus);
     if (detail) return json(state.details.get(Number(detail[1])) ?? {}, state.details.has(Number(detail[1])) ? 200 : 404);
     return json({}, 404);
   });
@@ -49,6 +50,7 @@ function memoryRepo(initial: Partial<StravaConnection> | null = null) {
     lastSyncedAt: null, connectedAt: new Date(NOW).toISOString(), needsReconnect: false, ...initial } : null;
   const runs = new Map<string, StravaImportBatch['runs'][number]>();
   const batches: StravaImportBatch[] = [];
+  const laps = new Map<string, StravaLaps['laps']>();
   const repo = {
     stravaConnection: vi.fn(async () => connection && { ...connection }),
     linkStrava: vi.fn(async (link: StravaLink) => {
@@ -63,9 +65,12 @@ function memoryRepo(initial: Partial<StravaConnection> | null = null) {
       connection = { ...connection!, newestStart: newest, backfillBefore: batch.backfillBefore, lastSyncedAt: new Date(NOW).toISOString() };
       return batch.runs.length;
     }),
-    disconnectStrava: vi.fn(async () => { const removed = runs.size; runs.clear(); connection = null; return removed; }),
+    stravaRunsMissingLaps: vi.fn(async (limit: number) => [...runs.values()].filter(run => !laps.has(run.stravaActivityId))
+      .sort((a, b) => b.startedAt.localeCompare(a.startedAt)).slice(0, limit).map(run => run.stravaActivityId)),
+    storeStravaLaps: vi.fn(async (items: StravaLaps[]) => { for (const item of items) if (runs.has(item.stravaActivityId)) laps.set(item.stravaActivityId, item.laps); return items.length; }),
+    disconnectStrava: vi.fn(async () => { const removed = runs.size; runs.clear(); laps.clear(); connection = null; return removed; }),
   };
-  return { repo, runs, batches, get connection() { return connection; } };
+  return { repo, runs, batches, laps, get connection() { return connection; } };
 }
 
 describe('Strava OAuth', () => {
@@ -149,6 +154,18 @@ describe('Strava activity mapping', () => {
     expect(toImportRun(activity(8, 'not a date'))).toBeNull();
     expect(toImportRun(activity(9, '2026-12-14T07:00:00Z', { average_heartrate: 900, max_heartrate: 5, total_elevation_gain: -3, name: '  ' }))).toMatchObject({ avgHeartRate: null, maxHeartRate: null, elevationGainM: null, name: 'Run' });
     expect(toImportRun(activity(10, '2026-12-14T07:00:00Z', { name: 'x'.repeat(300) }))!.name).toHaveLength(120);
+  });
+  it('maps an interval workout’s laps in order, and gives [] when an activity has none', () => {
+    const work = { distance: 800.44, moving_time: 170, elapsed_time: 171, average_heartrate: 171.6, max_heartrate: 182 };
+    const rest = { distance: 212.1, moving_time: 41, elapsed_time: 120, average_heartrate: 140.2, max_heartrate: 165 };
+    const laps = toLaps(activity(1, '2026-12-14T07:00:00Z', { laps: [{ lap_index: 2, ...rest }, { lap_index: 1, ...work }, { lap_index: 3, ...work, average_heartrate: 900, elapsed_time: null }, 'junk'] }) as never);
+    expect(laps).toEqual([
+      { distanceM: 800.4, movingTimeS: 170, elapsedTimeS: 171, avgHeartRate: 172, maxHeartRate: 182 },
+      { distanceM: 212.1, movingTimeS: 41, elapsedTimeS: 120, avgHeartRate: 140, maxHeartRate: 165 },
+      { distanceM: 800.4, movingTimeS: 170, elapsedTimeS: 170, avgHeartRate: null, maxHeartRate: 182 },
+    ]);
+    expect(toLaps(activity(2, '2026-12-14T07:00:00Z') as never)).toEqual([]);
+    expect(toLaps(activity(3, '2026-12-14T07:00:00Z', { laps: Array.from({ length: 400 }, () => work) }) as never)).toHaveLength(300);
   });
 });
 
@@ -257,6 +274,56 @@ describe('Strava sync', () => {
     expect(db.runs.get('111')).toMatchObject({ avgHeartRate: 160, maxHeartRate: 181 });
     expect(db.runs.get('100')).toMatchObject({ avgHeartRate: null });
     expect(db.runs.size).toBe(12);
+  });
+
+  it('fills in laps for imported runs, newest first, within the per-sync detail budget', async () => {
+    const runs = Array.from({ length: 14 }, (_, i) => activity(200 + i, iso(-1 - i / 24)));
+    const db = setup(runs, { backfillBefore: null });
+    const intervals = [{ lap_index: 1, distance: 800, moving_time: 170, elapsed_time: 170 }, { lap_index: 2, distance: 200, moving_time: 60, elapsed_time: 120 }];
+    fake.state.details.set(200, activity(200, iso(-1), { laps: intervals }));
+    for (let id = 201; id < 214; id += 1) fake.state.details.set(id, activity(id, iso(-1), { laps: [{ lap_index: 1, distance: 5012, moving_time: 1500, elapsed_time: 1580 }] }));
+    await strava.sync(userA, db.repo, { force: true });
+    const details = () => fake.calls.filter(call => /\/activities\/\d+$/.test(call.url.pathname)).map(call => Number(call.url.pathname.split('/').at(-1)));
+    expect(details()).toEqual([200, 201, 202, 203, 204, 205, 206, 207, 208, 209]);
+    expect(db.laps.get('200')).toEqual([{ distanceM: 800, movingTimeS: 170, elapsedTimeS: 170, avgHeartRate: null, maxHeartRate: null },
+      { distanceM: 200, movingTimeS: 60, elapsedTimeS: 120, avgHeartRate: null, maxHeartRate: null }]);
+    expect(db.laps.size).toBe(10);
+    // The next sync picks up the rest; runs with laps are never fetched again.
+    await strava.sync(userA, db.repo, { force: true });
+    expect(details().slice(10)).toEqual([210, 211, 212, 213]);
+    expect(db.laps.size).toBe(14);
+    await strava.sync(userA, db.repo, { force: true });
+    expect(details()).toHaveLength(14);
+  });
+
+  it('keeps laps from a heart-rate detail fetch instead of fetching the activity twice', async () => {
+    const db = setup([activity(300, iso(-1), { average_heartrate: null, max_heartrate: null })], { backfillBefore: null });
+    fake.state.details.set(300, activity(300, iso(-1), { average_heartrate: 150, laps: [{ lap_index: 1, distance: 1000, moving_time: 240, elapsed_time: 240 }] }));
+    await strava.sync(userA, db.repo, { force: true });
+    expect(fake.calls.filter(call => call.url.pathname === '/api/v3/activities/300')).toHaveLength(1);
+    expect(db.runs.get('300')).toMatchObject({ avgHeartRate: 150 });
+    expect(db.laps.get('300')).toHaveLength(1);
+  });
+
+  it('stores no laps for runs gone from Strava, and postpones laps when Strava is rate limiting', async () => {
+    const db = setup([activity(400, iso(-1)), activity(401, iso(-2))], { backfillBefore: null });
+    fake.state.detailStatus = 429;
+    expect((await strava.sync(userA, db.repo, { force: true })).error).toBeNull();
+    expect(db.runs.size).toBe(2);
+    expect(db.laps.size).toBe(0);
+    expect(fake.calls.filter(call => /\/activities\/\d+$/.test(call.url.pathname))).toHaveLength(1);
+    fake.state.detailStatus = 200;
+    await strava.sync(userA, db.repo, { force: true });
+    // Neither has a detail on the fake Strava, so both answer 404.
+    expect(db.laps.get('400')).toEqual([]);
+    expect(db.laps.get('401')).toEqual([]);
+  });
+
+  it('asks for reconnection when Strava refuses a lap fetch as unauthorised', async () => {
+    const db = setup([activity(500, iso(-1))], { backfillBefore: null });
+    fake.state.detailStatus = 401;
+    expect((await strava.sync(userA, db.repo, { force: true })).needsReconnect).toBe(true);
+    expect(db.runs.has('500')).toBe(true);
   });
 
   it('does nothing for accounts without a connection', async () => {
