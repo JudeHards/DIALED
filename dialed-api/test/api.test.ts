@@ -173,7 +173,7 @@ describe('HTTP authentication, validation and route wiring', () => {
     const recommendation = await request(app).get(`${path}/recommendation`).set(auth);
     expect(recommendation.status).toBe(200); expect(recommendation.body.proposedKg).toBe(52.5);
     const explanation = await request(app).post(`${path}/explanation`).set(auth);
-    expect(explanation.body).toEqual({ source: 'rules', explanation: recommendation.body.reason });
+    expect(explanation.body).toEqual({ source: 'rules', explanation: recommendation.body.reason, reason: 'not_configured' });
     expect((await request(app).get(`/api/workouts/${current.id}/exercises/${randomUUID()}/recommendation`).set(auth)).status).toBe(404);
   });
 
