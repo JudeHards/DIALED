@@ -48,17 +48,19 @@ describe('workout editor persistence', () => {
     expect(mocks.saveDraft).not.toHaveBeenCalled();
   });
 
-  it('discards the session only after confirmation, then returns to the overview', async () => {
+  it('discards from the options sheet, then returns to the overview with Undo', async () => {
+    const discardWorkout = vi.fn().mockResolvedValue(undefined);
+    mocks.training = { ...mocks.training, discardWorkout };
     render(<StartWorkout/>);
-    fireEvent.click(await screen.findByRole('button', { name: 'Discard workout' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Workout options' }));
     expect(screen.getByText(/The sets you’ve entered will be deleted/)).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Keep workout' }));
-    expect(mocks.discardDraft).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: 'Discard workout' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Discard workout' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel', hidden: true }));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Cancel', hidden: true })).toBeNull());
+    expect(discardWorkout).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Workout options' }));
+    fireEvent.click(within(screen.getByRole('dialog', { hidden: true })).getByRole('button', { name: 'Discard workout', hidden: true }));
     await waitFor(() => expect(mocks.navigate).toHaveBeenCalledWith('/', { replace: true }));
-    expect(mocks.discardDraft).toHaveBeenCalledWith('user-1', id);
-    expect(mocks.syncDrafts).toHaveBeenCalled();
+    expect(discardWorkout).toHaveBeenCalledWith(expect.objectContaining({ id }));
   });
 
   it('continues saving after an earlier device write fails', async () => {

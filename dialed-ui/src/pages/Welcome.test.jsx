@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { exercises } from '@dialed/shared';
 
 const mocks = vi.hoisted(() => ({ training: {} }));
@@ -48,5 +48,28 @@ describe('continuing a workout', () => {
     render(<Welcome/>);
     expect(screen.getByText(/Start a workout/).closest('a').getAttribute('href')).toBe('/start-workout');
     expect(screen.queryByText('Continue your workout')).toBeNull();
+  });
+});
+
+describe('discarding a workout started by mistake', () => {
+  const session = (id, sets) => ({ id, state: 'synced', workout: { id, name: 'Push day', status: 'in_progress', startedAt: new Date().toISOString(), completedAt: null,
+    exercises: [{ snapshot: { primaryMuscle: 'chest', secondaryMuscles: [] }, sets }] } });
+  it('discards an empty session straight away, leaving Undo as the safety net', () => {
+    const discardWorkout = vi.fn();
+    const row = session('empty', [{ weight: null, reps: null, rir: null, warmup: false, completed: false }]);
+    mocks.training = { timezone: 'Europe/Dublin', routines: [], rows: [row], discardWorkout };
+    render(<Welcome/>);
+    fireEvent.click(screen.getByRole('button', { name: 'Discard Push day' }));
+    expect(discardWorkout).toHaveBeenCalledWith(row);
+  });
+  it('asks first when the session already has sets in it', async () => {
+    const discardWorkout = vi.fn();
+    const row = session('logged', [{ weight: 60, reps: 8, rir: null, warmup: false, completed: true }]);
+    mocks.training = { timezone: 'Europe/Dublin', routines: [], rows: [row], discardWorkout };
+    render(<Welcome/>);
+    fireEvent.click(screen.getByRole('button', { name: 'Discard Push day' }));
+    expect(discardWorkout).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Discard workout', hidden: true }));
+    await waitFor(() => expect(discardWorkout).toHaveBeenCalledWith(row));
   });
 });

@@ -7,6 +7,7 @@ import { RestTimerProvider, useRestTimer } from './lib/RestTimer.jsx';
 import RestTimerBar from './components/RestTimerBar';
 import { TransitionNavLink as NavLink } from './components/TransitionLink';
 import UpdateToast from './components/UpdateToast';
+import UndoToast from './components/UndoToast';
 const pages = {
   Welcome: () => import('./pages/Welcome'),
   Routines: () => import('./pages/Routines'),
@@ -29,7 +30,7 @@ function preloadPages() {
   else setTimeout(load, 1500);
 }
 function Shell() {
-  const { online, error, rows } = useTraining(); const pending = rows.filter(r => r.state !== 'synced').length;
+  const { online, error, rows, discarded, undoDiscard, dismissDiscard } = useTraining(); const pending = rows.filter(r => r.state !== 'synced').length;
   const { pathname } = useLocation();
   const navigationType = useNavigationType();
   const [keyboardOpen, setKeyboardOpen] = useState(false);
@@ -59,6 +60,7 @@ function Shell() {
     <main className="main-content">{error && <p className="notice error" role="status">{error}</p>}<Suspense fallback={<p role="status">Opening your training log…</p>}><Routes><Route path="/" element={<Welcome/>}/><Route path="/routines" element={<Routines/>}/><Route path="/start-workout/:id?" element={<StartWorkout/>}/><Route path="/workout/:id?" element={<Workout/>}/><Route path="/workouts" element={<Navigate to="/workout" replace/>}/><Route path="/run/new" element={<Run/>}/><Route path="/run/:id" element={<Run/>}/><Route path="/settings" element={<Settings/>}/><Route path="*" element={<Navigate to="/" replace/>}/></Routes></Suspense></main>
     <RestTimerBar/>
     <UpdateToast/>
+    <UndoToast toast={discarded} onUndo={undoDiscard} onDismiss={dismissDiscard} className="app-undo"/>
     <nav className="bottom-menu" aria-label="Main navigation">{[['/','Overview',<ChartNoAxesColumn key="overview" size={18} strokeWidth={1.8} aria-hidden="true"/>],['/routines','Routines',<ListChecks key="routines" size={18} strokeWidth={1.8} aria-hidden="true"/>],['/workout','History',<History key="history" size={18} strokeWidth={1.8} aria-hidden="true"/>]].map(([to,label,icon]) => <NavLink end={to==='/'} to={to} key={to}>{icon}{label}</NavLink>)}</nav></div>;
 }
 function Gate() { const { user, loading, recovery } = useAuth(); if (loading) return <main className="auth-shell"><p role="status">Opening your training log…</p></main>; if (!user || recovery) return <AuthScreen/>; return <TrainingProvider key={user.id}><RestTimerProvider><Shell/></RestTimerProvider></TrainingProvider>; }

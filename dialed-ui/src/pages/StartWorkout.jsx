@@ -5,13 +5,14 @@ import { TransitionLink as Link } from '../components/TransitionLink';
 import { useTransitionNavigate as useNavigate } from '../lib/transitions';
 import { workoutSchema } from '@dialed/shared';
 import { useTraining } from '../lib/Training';
-import { draft, drafts, discardDraft, saveDraft, syncDrafts, adoptCloudVersion, separateCopy } from '../lib/offline';
+import { draft, drafts, saveDraft, syncDrafts, adoptCloudVersion, separateCopy } from '../lib/offline';
 import { emptySet, hasEnteredSets, inProgress, isSetComplete, newWorkout, sessionExercise, downloadJson, previousWorkout, previousSets, setSuggestions, allSets, nextOpenSet } from '../lib/models';
 import ExercisePicker, { MuscleLabels } from '../components/ExercisePicker';
 import SetRow, { PrescriptionEditor } from '../components/SetEditor';
 import SetLogger from '../components/SetLogger';
 import UndoToast from '../components/UndoToast';
 import Recommendation from '../components/Recommendation';
+import ActionSheet from '../components/ActionSheet';
 import { useRestTimer } from '../lib/RestTimer.jsx';
 
 const formatKg = value => String(Math.round(value * 100) / 100);
@@ -21,7 +22,7 @@ const saveIcons = { alert: CloudAlert, saving: LoaderCircle, synced: CloudCheck,
 export default function StartWorkout() {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { userId, rows, catalog, api, ready } = useTraining();
+  const { userId, rows, catalog, api, ready, discardWorkout } = useTraining();
   const [workout, setWorkout] = useState(null);
   const [picker, setPicker] = useState(false);
   const [error, setError] = useState('');
@@ -225,8 +226,7 @@ export default function StartWorkout() {
     setBusy(true); setError('');
     try {
       await queue.current;
-      await discardDraft(userId, id);
-      void syncDrafts(userId, api).catch(() => {});
+      await discardWorkout({ id, workout: current.current });
       navigate('/', { replace: true });
     } catch (err) { setError(err.message); } finally { setBusy(false); }
   }
@@ -272,6 +272,7 @@ export default function StartWorkout() {
         onChange={event => change(value => ({ ...value, name: event.target.value }))} onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur(); }}/>
       <span className="session-count" role="progressbar" aria-label="Working sets logged" aria-valuemin={0} aria-valuemax={Math.max(sets.length, 1)} aria-valuenow={completedSets} aria-valuetext={`${completedSets} of ${sets.length} working sets logged`}><strong>{completedSets}</strong>/{sets.length}</span>
       <span className={`session-saved ${saveState}`} role="status" aria-live="polite" title={savedMessage}><SaveIcon size={18} strokeWidth={2} aria-hidden="true"/><span className="sr-only">{savedMessage}</span></span>
+      <button type="button" className="session-more" aria-label="Workout options" aria-haspopup="dialog" disabled={busy || row?.state === 'conflict'} onClick={() => setDiscarding(true)}><Ellipsis size={22} aria-hidden="true"/></button>
       <div className="session-bar-track" aria-hidden="true"><div style={{ width: `${sets.length ? completedSets / sets.length * 100 : 0}%` }}/></div>
     </div>
     {(error || row?.error) && <div className="notice error" role="alert"><p>{error || row.error}</p><button className="text-button" onClick={() => downloadJson(current.current, 'dialed-draft.json')}>Download local draft</button></div>}
@@ -318,9 +319,10 @@ export default function StartWorkout() {
       <li>Warm-up sets are saved, but don’t count toward muscle summaries or weight suggestions.</li>
     </ul></details>
     <div className="session-finish"><span className="muted small-text">{completedSets ? `${completedSets} working set${completedSets === 1 ? '' : 's'} logged. Finish when you’re ready.` : 'Adjust weight and reps below, then press Log set.'}</span><button className="button primary wide" disabled={!canComplete} onClick={complete}>{busy ? 'Saving workout…' : 'Complete workout ✓'}</button>
-      {row?.state !== 'conflict' && (discarding
-        ? <div className="notice"><p>Discard this workout? {hasEnteredSets(workout) ? 'The sets you’ve entered will be deleted.' : 'Nothing has been entered yet.'}</p><div className="row wrap"><button className="button" disabled={busy} onClick={discard}>Discard workout</button><button className="text-button" disabled={busy} onClick={() => setDiscarding(false)}>Keep workout</button></div></div>
-        : <button className="text-button" disabled={busy} onClick={() => setDiscarding(true)}>Discard workout</button>)}</div>
+      {row?.state !== 'conflict' && <button className="text-button" disabled={busy} onClick={() => setDiscarding(true)}>Discard workout</button>}</div>
+    {discarding && <ActionSheet title={`Discard “${workout.name}”?`} onClose={() => setDiscarding(false)}
+      message={hasEnteredSets(workout) ? 'The sets you’ve entered will be deleted. You can undo straight after.' : 'Nothing has been logged yet. Use this if you started it by mistake.'}
+      actions={[{ label: 'Discard workout', destructive: true, onSelect: discard }]}/>}
     {workout.exercises.length > 0 && <div className="set-dock" ref={dock}>
       <fieldset className="set-dock-fields" disabled={busy}><legend className="sr-only">Log the current set</legend>
         <SetLogger target={target} suggestion={target ? suggestions[target.exercise.id][target.index] : null}

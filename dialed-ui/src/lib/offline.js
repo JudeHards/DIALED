@@ -69,10 +69,27 @@ export async function mergeRemote(userId, workouts, settled = new Set()) {
   await tx.done; changed(userId);
 }
 // Hides the session at once; syncDrafts deletes the server copy, then this record.
-export async function discardDraft(userId, id) {
+// With holdMs the server delete waits that long, so restoreDraft can still undo it.
+export async function discardDraft(userId, id, { holdMs = 0 } = {}) {
   requireUser(userId);
-  await updateRecord(userId, id, current => ({ ...current, state: 'discarded', error: null }));
+  await updateRecord(userId, id, current => current.state === 'discarded' ? current : {
+    ...current, state: 'discarded', error: null, restoreState: current.state, restoreError: current.error ?? null,
+    ...(holdMs > 0 ? { holdUntil: Date.now() + holdMs } : {}),
+  });
 }
+// Undo a discard whose hold has not run out. Returns false once the delete may have been sent.
+export async function restoreDraft(userId, id) {
+  requireUser(userId);
+  let restored = false;
+  await updateRecord(userId, id, current => {
+    if (current.state !== 'discarded' || !current.restoreState || !onHold(current)) return undefined;
+    const { restoreState, restoreError, holdUntil: _holdUntil, ...rest } = current;
+    restored = true;
+    return { ...rest, state: restoreState, error: restoreError };
+  });
+  return restored;
+}
+const onHold = row => (row.holdUntil ?? 0) > Date.now();
 export async function discardAbandoned(userId) {
   const { abandoned } = inProgress(await drafts(userId));
   for (const row of abandoned) await discardDraft(userId, row.id);
@@ -92,6 +109,8 @@ const rejectedStatuses = new Set([400, 404, 413, 422]);
 async function sendDiscard(userId, api, id) {
   const row = await draft(userId, id);
   if (row?.state !== 'discarded') return true;
+  // Still inside its undo window: leave it for a later sync.
+  if (onHold(row)) return true;
   try {
     let version = row.serverVersion;
     if (row.pending) {
