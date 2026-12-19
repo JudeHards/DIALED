@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { exercises } from '@dialed/shared';
 import { apiFor } from './api';
-import { cached, discardAbandoned, drafts, mergeRemote, syncDrafts } from './offline';
+import { cached, discardAbandoned, discardDraft, drafts, mergeRemote, restoreDraft, syncDrafts } from './offline';
 import { useAuth } from './Auth';
 import { clearStravaConnecting, stravaConnecting } from './stravaConnect';
 
@@ -9,6 +9,9 @@ const TrainingContext = createContext(null);
 // Older cached catalogues lack muscle targets. Start from the bundled catalogue
 // until a current catalogue has been fetched; workout snapshots stay untouched.
 const catalogCacheKey = 'catalog:delt-groups:v2';
+// How long a discarded workout can be brought back before the server copy is deleted.
+// A little longer than the Undo toast, so a tap at the last moment still lands.
+const DISCARD_UNDO_MS = 6000;
 const browserTimezone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
 export function TrainingProvider({ children }) {
   const { user } = useAuth(); const userId = user.id;
@@ -105,6 +108,25 @@ export function TrainingProvider({ children }) {
     await cached(userId, 'runs', { etag: null, runs: next });
   }, [userId]);
   const storeStrava = useCallback(status => cached(userId, 'strava', status), [userId]);
-  return <TrainingContext.Provider value={{ userId, api, catalog, routines, rows, runs, strava, timezone, ready, online, error, refresh, storeRun, storeStrava }}>{children}</TrainingContext.Provider>;
+  // Discard now, delete later: the workout disappears at once, and the server delete
+  // waits out the Undo window. If the app closes first, the next sync finishes the job.
+  const [discarded, setDiscarded] = useState(null);
+  const discardTimer = useRef();
+  useEffect(() => () => clearTimeout(discardTimer.current), []);
+  const discardWorkout = useCallback(async row => {
+    await discardDraft(userId, row.id, { holdMs: DISCARD_UNDO_MS });
+    setDiscarded({ key: crypto.randomUUID(), id: row.id, message: `“${row.workout.name}” discarded` });
+    clearTimeout(discardTimer.current);
+    discardTimer.current = setTimeout(() => { if (navigator.onLine) syncDrafts(userId, api).catch(() => {}); }, DISCARD_UNDO_MS + 100);
+  }, [userId, api]);
+  const undoDiscard = useCallback(async () => {
+    const toast = discarded; setDiscarded(null);
+    if (!toast) return false;
+    const restored = await restoreDraft(userId, toast.id);
+    if (!restored) setError('That workout was already deleted.');
+    return restored;
+  }, [userId, discarded]);
+  const dismissDiscard = useCallback(() => setDiscarded(null), []);
+  return <TrainingContext.Provider value={{ userId, api, catalog, routines, rows, runs, strava, timezone, ready, online, error, refresh, storeRun, storeStrava, discarded, discardWorkout, undoDiscard, dismissDiscard }}>{children}</TrainingContext.Provider>;
 }
 export function useTraining() { return useContext(TrainingContext); }

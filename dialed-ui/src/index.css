@@ -3124,3 +3124,156 @@ section.panel.exercise-card .set-list {
   .run-stats > div:last-child:nth-child(odd) { grid-column: 1 / -1; }
   .segmented button { padding: 0 10px; }
 }
+
+/* Discarding a workout started by mistake. */
+.session-bar {
+  grid-template-columns: 44px minmax(0,1fr) auto 32px 40px;
+}
+
+.session-more {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 44px;
+  margin-right: -8px;
+  padding: 0;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: #c3d0d5;
+}
+
+.session-more:active {
+  background: #16242b;
+}
+
+.session-more:disabled {
+  opacity: .4;
+}
+
+.active-workout {
+  position: relative;
+}
+
+.active-workout .history-card {
+  padding-right: 64px;
+}
+
+.active-workout .history-card>span {
+  display: none;
+}
+
+.active-workout-discard {
+  position: absolute;
+  top: 50%;
+  right: 8px;
+  translate: 0 -50%;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: #8ca3ae;
+}
+
+.active-workout-discard:hover,.active-workout-discard:active {
+  background: #3a1d1a;
+  color: #efb7a5;
+}
+
+/* The app-level Undo sits above the tab bar rather than the logging dock. */
+.undo-toast-region.app-undo {
+  bottom: calc(84px + env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+}
+
+/* iOS action sheet: grouped choices over a dimmed page, Cancel set apart below. */
+.action-sheet {
+  position: fixed;
+  inset: auto 0 0;
+  width: min(480px, 100%);
+  max-width: none;
+  margin: 0 auto;
+  padding: 0 8px calc(8px + env(safe-area-inset-bottom));
+  border: 0;
+  background: transparent;
+  color: inherit;
+  overflow: visible;
+}
+
+.action-sheet[open] {
+  display: grid;
+  gap: 8px;
+  animation: action-sheet-in .32s cubic-bezier(.32,.72,0,1);
+}
+
+.action-sheet::backdrop {
+  background: #0009;
+}
+
+.action-sheet-group {
+  display: grid;
+  overflow: hidden;
+  border-radius: 14px;
+  background: #1a2a31f5;
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+}
+
+.action-sheet-header {
+  padding: 14px 16px 12px;
+  text-align: center;
+  border-bottom: 1px solid #2c3f48;
+}
+
+.action-sheet-header h2 {
+  margin: 0;
+  font-size: .8125rem;
+  font-weight: 600;
+  color: #91a7b1;
+}
+
+.action-sheet-header p {
+  margin: 4px 0 0;
+  font-size: .8125rem;
+  color: #71858f;
+}
+
+.action-sheet button {
+  min-height: 56px;
+  border: 0;
+  border-top: 1px solid #2c3f48;
+  background: transparent;
+  color: #d2e9b3;
+  font: inherit;
+  font-size: 1.125rem;
+}
+
+.action-sheet-header+button,.action-sheet .cancel {
+  border-top: 0;
+}
+
+.action-sheet button:active {
+  background: #ffffff12;
+}
+
+.action-sheet button.destructive {
+  color: #ff7a66;
+}
+
+.action-sheet .cancel {
+  font-weight: 700;
+}
+
+@keyframes action-sheet-in {
+  from { translate: 0 100%; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .action-sheet[open] {
+    animation: none;
+  }
+}

@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { exercises } from '@dialed/shared';
-import { database, cached, draft, drafts, discardAbandoned, discardDraft, mergeRemote, recoveries, saveDraft, separateCopy, syncDrafts, adoptCloudVersion } from '../src/lib/offline';
+import { database, cached, draft, drafts, discardAbandoned, discardDraft, restoreDraft, mergeRemote, recoveries, saveDraft, separateCopy, syncDrafts, adoptCloudVersion } from '../src/lib/offline';
 import { newWorkout, sessionExercise } from '../src/lib/models';
 
 function fixture() {
@@ -161,6 +161,32 @@ describe('discarding sessions', () => {
     expect(api.deleteWorkout).toHaveBeenCalledWith(workout.id, 1);
     expect(api.records.has(workout.id)).toBe(false);
     expect(await draft('alice', workout.id)).toBeUndefined();
+  });
+  it('holds the server delete during the undo window, and Undo brings the session back intact', async () => {
+    const workout = fixture(); await saveDraft('alice', workout);
+    const api = storageApi(); await syncDrafts('alice', api);
+    await discardDraft('alice', workout.id, { holdMs: 6000 });
+    expect(await drafts('alice')).toEqual([]);
+    await syncDrafts('alice', api);
+    expect(api.deleteWorkout).not.toHaveBeenCalled();
+    expect(await restoreDraft('alice', workout.id)).toBe(true);
+    const [row] = await drafts('alice');
+    expect(row).toMatchObject({ id: workout.id, state: 'synced', error: null });
+    expect(row.restoreState).toBeUndefined(); expect(row.holdUntil).toBeUndefined();
+    expect(api.records.has(workout.id)).toBe(true);
+  });
+  it('deletes once the undo window has passed, after which Undo is refused', async () => {
+    const workout = fixture(); await saveDraft('alice', workout);
+    const api = storageApi(); await syncDrafts('alice', api);
+    const now = Date.now(); const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
+    try {
+      await discardDraft('alice', workout.id, { holdMs: 6000 });
+      clock.mockReturnValue(now + 6001);
+      expect(await restoreDraft('alice', workout.id)).toBe(false);
+      await syncDrafts('alice', api);
+      expect(api.deleteWorkout).toHaveBeenCalledWith(workout.id, 1);
+      expect(await draft('alice', workout.id)).toBeUndefined();
+    } finally { clock.mockRestore(); }
   });
   it('removes a session that never reached the server without sending anything', async () => {
     const workout = fixture(); await saveDraft('alice', workout); await discardDraft('alice', workout.id);
