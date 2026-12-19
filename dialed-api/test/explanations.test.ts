@@ -7,14 +7,14 @@ describe('AI explanations are optional and isolated from numeric decisions', () 
   const exercise = workout().exercises[0];
   const decision = recommend(exercise, []);
   it('works without credentials and falls back on errors, refusals or invalid model output', async () => {
-    const fallback = { explanation: decision.reason, source: 'rules' };
-    expect(await new Explanations().explain(userA, exercise, decision)).toEqual(fallback);
+    const fallback = (reason: string) => ({ explanation: decision.reason, source: 'rules', reason });
+    expect(await new Explanations().explain(userA, exercise, decision)).toEqual(fallback('not_configured'));
+    expect(await new Explanations(async () => { throw new Error('timeout'); }).explain(userA, exercise, decision)).toEqual(fallback('failed'));
     for (const generate of [
-      async () => { throw new Error('timeout'); },
       async () => ({ refusal: 'no' }), async () => ({ explanation: 'Try 999 kilograms.' }),
       async () => ({ explanation: '<script>bad</script>' }), async () => ({ explanation: '' }),
     ]) {
-      expect(await new Explanations(generate).explain(userA, exercise, decision)).toEqual(fallback);
+      expect(await new Explanations(generate).explain(userA, exercise, decision)).toEqual(fallback('invalid_output'));
     }
   });
   it('caches by account, evidence and settings while sending no account or exercise identifiers', async () => {
@@ -37,7 +37,7 @@ describe('AI explanations are optional and isolated from numeric decisions', () 
     let now = 0; const generate = vi.fn(async () => ({ explanation: 'Keep building consistent reps.' }));
     const service = new Explanations(generate, () => now);
     for (let i = 0; i < 10; i++) await service.explain(userA, exercise, { ...decision, proposedKg: i });
-    expect((await service.explain(userA, exercise, { ...decision, proposedKg: 11 })).source).toBe('rules');
+    expect(await service.explain(userA, exercise, { ...decision, proposedKg: 11 })).toMatchObject({ source: 'rules', reason: 'rate_limited' });
     expect(generate).toHaveBeenCalledTimes(10);
     expect((await service.explain(userB, exercise, { ...decision, proposedKg: 11 })).source).toBe('ai');
     now = 60_001;

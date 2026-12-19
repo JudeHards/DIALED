@@ -4,13 +4,18 @@ import { z } from 'zod';
 import type { Recommendation, SessionExercise } from '@dialed/shared';
 const outputSchema = z.object({ explanation: z.string().min(1).max(500).refine(s => !/\d|https?:|<|>/.test(s)) }).strict();
 type Generate = (facts: string) => Promise<unknown>;
+/** Why the rule-based text was returned instead of an AI one, so the app can say so rather than silently reset. */
+export type FallbackReason = 'not_configured' | 'rate_limited' | 'invalid_output' | 'failed';
 export class Explanations {
   private cache = new Map<string, { explanation: string; expires: number }>();
   private windows = new Map<string, { count: number; expires: number }>();
   constructor(private generate?: Generate, private now = () => Date.now()) {}
   async explain(userId: string, exercise: SessionExercise, decision: Recommendation) {
-    const fallback = { explanation: decision.reason, source: 'rules' as const };
-    if (!this.generate) return fallback;
+    const fallback = (reason: FallbackReason) => ({ explanation: decision.reason, source: 'rules' as const, reason });
+    if (!this.generate) {
+      console.info(JSON.stringify({ event: 'ai_explanation', fallback: true, reason: 'not_configured' }));
+      return fallback('not_configured');
+    }
     // Do not include names, notes, IDs or account details in the model input.
     const facts = JSON.stringify({ equipment: exercise.snapshot.equipment, prescription: exercise.prescription, action: decision.action,
       reason: decision.reason, previousKg: decision.previousKg, proposedKg: decision.proposedKg,
@@ -22,17 +27,29 @@ export class Explanations {
     const cached = this.cache.get(key);
     if (cached) return { explanation: cached.explanation, source: 'ai' as const };
     const window = this.windows.get(userId) ?? { count: 0, expires: now + 60_000 };
-    if (window.count >= 10) return fallback;
+    if (window.count >= 10) {
+      console.info(JSON.stringify({ event: 'ai_explanation', fallback: true, reason: 'rate_limited' }));
+      return fallback('rate_limited');
+    }
     window.count++; this.windows.set(userId, window);
+    let raw: unknown;
     try {
-      const output = outputSchema.parse(await this.generate(facts));
+      raw = await this.generate(facts);
+    } catch (error) {
+      // Log the error type and message only; the model input is never logged.
+      const detail = error instanceof Error ? `${error.name}: ${error.message}`.slice(0, 200) : 'unknown';
+      console.warn(JSON.stringify({ event: 'ai_explanation', latencyMs: this.now() - now, fallback: true, reason: 'failed', detail }));
+      return fallback('failed');
+    }
+    try {
+      const output = outputSchema.parse(raw);
       if (this.cache.size >= 2000) this.cache.delete(this.cache.keys().next().value!);
       this.cache.set(key, { ...output, expires: now + 3600_000 });
       console.info(JSON.stringify({ event: 'ai_explanation', latencyMs: this.now() - now, fallback: false }));
       return { ...output, source: 'ai' as const };
     } catch {
-      console.info(JSON.stringify({ event: 'ai_explanation', latencyMs: this.now() - now, fallback: true }));
-      return fallback;
+      console.warn(JSON.stringify({ event: 'ai_explanation', latencyMs: this.now() - now, fallback: true, reason: 'invalid_output' }));
+      return fallback('invalid_output');
     }
   }
 }
@@ -78,5 +95,6 @@ export function configuredExplanations(env: NodeJS.ProcessEnv = process.env) {
   if (env.OPENAI_API_KEY && env.OPENAI_MODEL) {
     return new Explanations(openAIGenerator(new OpenAI({ apiKey: env.OPENAI_API_KEY, timeout: 8000, maxRetries: 0 }), env.OPENAI_MODEL));
   }
+  console.warn(JSON.stringify({ event: 'ai_explanation_disabled', detail: 'Set GROQ_API_KEY (or OPENAI_API_KEY and OPENAI_MODEL) to turn on AI explanations.' }));
   return new Explanations();
 }
